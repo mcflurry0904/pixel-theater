@@ -262,6 +262,7 @@ function summary() {
   $('summary').textContent = `已选 ${picked.length} / ${needed}　·　${pass===needed?'全部通过 QA':pass+' 张通过 QA'}`
   $('summary').classList.toggle('error',pass!==needed)
   $('export').disabled = picked.length!==needed
+  $('commit').disabled = picked.length!==needed || $('commit').hasAttribute('aria-busy')
 }
 
 function renderDeck() {
@@ -333,6 +334,30 @@ $('roll-form').onsubmit = async e => {
   } finally {busy(false)}
 }
 
+async function libraryStatus() {
+  try {
+    const response = await fetch('/api/library/status')
+    if (response.ok && (await response.json()).configured) $('commit').hidden = false
+  } catch { /* Local previews and exports work independently of the library. */ }
+}
+
+$('commit').onclick = async () => {
+  const run = current, button = $('commit')
+  button.disabled = true
+  button.setAttribute('aria-busy','true')
+  button.querySelector('span').textContent = '正在入库…'
+  try {
+    const response = await api('/'+run.meta.run_id+'/commit',{selected:selections(),positions:run.positions})
+    const result = await response.json()
+    message('套图已入库'+(result.pack_id ? ' · '+result.pack_id : ''))
+  } catch(error) {message(error.message,true)}
+  finally {
+    button.removeAttribute('aria-busy')
+    button.querySelector('span').textContent = '入库到资产库'
+    summary()
+  }
+}
+
 $('export').onclick = async () => {
   const run = current
   const button = $('export')
@@ -351,3 +376,4 @@ $('export').onclick = async () => {
   finally {button.querySelector('span').textContent='导出定稿套图';summary()}
 }
 historyList(true)
+libraryStatus()

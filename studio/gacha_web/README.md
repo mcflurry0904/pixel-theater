@@ -24,7 +24,13 @@ python3 -m studio.gacha_web --host 0.0.0.0 --port 8765
 
 「导出定稿套图」将所有五张选中图按原始逻辑分辨率打包，包含预览时隐藏的图层。浏览器下载的同一份 ZIP 会保存在批次的 `export/`。解压即可使用 `assets/` 中的 PNG、`palette.json` 和 `manifest.json`。清单按 `draw_order` 记录叠加顺序，`position` 是画布坐标，`anchor` 是图内锚点。前景左上角由两者之差四舍六入五成双取整得到，单位为逻辑像素。来源信息中的参考图路径只用于溯源。
 
-导出文件名与清单中的键使用同一个槽位 ID。例如 `manifest.json` 中的 `slots.prop_soda_can` 对应 `assets/prop_soda_can.pixel.png`，同时保留 `label`、`kind` 及角色的 `state`。有网格档位的批次会在清单中记录 `grid_preset`。
+导出文件名与清单中的键使用同一个槽位 ID。例如 `manifest.json` 中的 `slots.prop_soda_can` 对应 `assets/prop_soda_can.pixel.png`，同时保留 `label`、`kind`、`description` 及角色的 `state`。有网格档位的批次会在清单中记录 `grid_preset`。
+
+## 可选资产库
+
+配置[资产库](../asset_lib/README.md)后，候选卡池标题旁会显示「入库到资产库」。点击后，服务会先将当前选卡和站位打包到批次的 `export/` 目录，再提交这份 ZIP。入库失败时本地导出文件仍可用。普通「导出定稿套图」始终只在本地打包。
+
+`GET /api/library/status` 仅返回是否配置。检索接口 `GET /api/library/search` 需要 `query`、`palette`、`perspective`、`grid_preset`，可按 `kind` 筛选，`top_k` 默认 5，范围 1 到 100。入库接口 `POST /api/runs/{run_id}/commit` 与导出接口共用 `selected` 和 `positions` 请求体。服务没有登录认证，启用资产库后请仅向可信客户端开放。
 
 ## 离线验证
 

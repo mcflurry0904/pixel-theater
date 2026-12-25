@@ -15,6 +15,7 @@ from zipfile import ZipFile
 
 import httpx
 
+from studio import asset_lib
 from studio.pack_gen.pipeline import STUDIO, run
 
 from .app import create_app
@@ -282,7 +283,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
             slots = {s["id"]: s for s in self.spec["slots"]}
             for slot, index in selected.items():
                 asset = manifest["slots"][slot]
-                for field in ("kind", "label"):
+                for field in ("kind", "label", "description"):
                     self.assertEqual(asset[field], slots[slot][field])
                 source = next(e for e in self.meta["candidates"] if e["slot"] == slot and e["index"] == index)
                 self.assertEqual(asset["path"], f"assets/{slot}.pixel.png")
@@ -292,6 +293,64 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
                 for field in ("index", "provider", "model", "prompt", "seed"):
                     self.assertEqual(asset["source"][field], source[field])
         self.assertFalse(self.calls)
+
+    async def test_unconfigured_library_is_optional_and_commit_skips_export(self):
+        self.enterContext(patch.object(asset_lib, "is_configured", return_value=False))
+        commit = self.enterContext(patch.object(asset_lib, "commit"))
+        search = self.enterContext(patch.object(asset_lib, "search"))
+        self.assertEqual((await self.client.get("/api/library/status")).json(), {"configured": False})
+        body = {"selected": dict.fromkeys(SLOTS, 1)}
+        self.assertEqual((await self.client.post(f"{self.url}/commit", json=body)).status_code, 503)
+        self.assertFalse((self.folder / "export").exists())
+        params = dict(query="铜铃", palette="endesga32", perspective="side_view", grid_preset="crisp")
+        self.assertEqual((await self.client.get("/api/library/search", params=params)).status_code, 503)
+        self.assertEqual((await self.client.post(f"{self.url}/export", json=body)).status_code, 200)
+        commit.assert_not_called()
+        search.assert_not_called()
+
+    async def test_library_commit_receives_current_export_and_preserves_it_on_failure(self):
+        self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
+        commit = self.enterContext(patch.object(asset_lib, "commit", return_value={"pack_id": "test"}))
+        self.assertEqual((await self.client.get("/api/library/status")).json(), {"configured": True})
+        body = {"selected": {**dict.fromkeys(SLOTS, 1), BELL: 2}, "positions": {BELL: {"x": 42, "y": 75}}}
+        url = f"{self.url}/commit"
+        denied = await self.client.post(url, json=body, headers={"Origin": "https://example.org"})
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual((await self.client.post(url, json={"selected": {}})).status_code, 400)
+        commit.assert_not_called()
+        response = await self.client.post(url, json=body)
+        self.assertEqual(response.json(), {"pack_id": "test"})
+        exported, = (self.folder / "export").glob("*.zip")
+        commit.assert_called_once_with(exported)
+        with ZipFile(exported) as archive:
+            slot = json.loads(archive.read("manifest.json"))["slots"][BELL]
+            self.assertEqual(slot["source"]["index"], 2)
+            self.assertEqual(slot["description"], "bell")
+            self.assertEqual(slot["position"], body["positions"][BELL])
+        commit.side_effect = RuntimeError("private storage credentials")
+        failed = await self.client.post(url, json=body)
+        self.assertEqual(failed.status_code, 502)
+        self.assertNotIn("private storage credentials", failed.text)
+        self.assertTrue(commit.call_args.args[0].is_file())
+        self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
+
+    async def test_library_search_forwards_filters_and_bounds_top_k(self):
+        self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
+        results = [{"slot_id": BELL}]
+        search = self.enterContext(patch.object(asset_lib, "search", return_value=results))
+        url = "/api/library/search"
+        filters = dict(palette="endesga32", perspective="side_view", grid_preset="crisp")
+        params = dict(query="铜铃", **filters)
+        for invalid in (filters, dict(params, top_k=0), dict(params, top_k=101)):
+            self.assertEqual((await self.client.get(url, params=invalid)).status_code, 422)
+        denied = await self.client.get(url, params=params, headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(denied.status_code, 403)
+        search.assert_not_called()
+        self.assertEqual((await self.client.get(url, params=params)).json(), results)
+        search.assert_called_once_with("铜铃", **filters, kind=None, top_k=5)
+        response = await self.client.get(url, params=dict(params, kind="prop", top_k=2))
+        self.assertEqual(response.json(), results)
+        search.assert_called_with("铜铃", **filters, kind="prop", top_k=2)
 
     async def test_invalid_slot_and_incomplete_export_have_no_side_effects(self):
         response = await self.client.post(f"{self.url}/slots/unknown/reroll", json={"prompt": "test"})

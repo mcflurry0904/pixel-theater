@@ -59,6 +59,7 @@ def pack(directory, selected, positions):
                 path = f"assets/{slot_id}.pixel.png"
                 manifest["slots"][slot_id] = {
                     "kind": slot["kind"], "label": slot["label"],
+                    "description": slot.get("description", ""),
                     "path": path, "logical_size": size, "anchor": qa["anchor"],
                     "position": position, "source": source, "qa": qa,
                 }
