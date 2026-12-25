@@ -1,0 +1,19 @@
+{
+  "logical_size": {
+    "width": 48,
+    "height": 29
+  },
+  "anchor": {
+    "x": 24.0,
+    "y": 29
+  },
+  "unique_colors": {
+    "count": 4,
+    "all_in_palette": true
+  },
+  "semi_transparent_pixels": 0,
+  "preview_exact_8x": true,
+  "mixels_warning": false,
+  "passed": true,
+  "palette": "gameboy4"
+}
