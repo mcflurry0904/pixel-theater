@@ -20,7 +20,12 @@ from studio.pack_gen.pipeline import STUDIO, run
 from .app import create_app
 
 EXAMPLES = STUDIO / "pixel_core" / "examples"
-SLOTS = ("background", "character_idle", "character_reaction", "prop_1", "prop_2")
+SLOTS = ("background_harbor", "character_robot_idle", "character_robot_reaction", "prop_bell", "prop_flag")
+BACKGROUND, IDLE, REACTION, BELL, FLAG = SLOTS
+LABELS = ("海港", "机器人待机", "机器人起跳", "铜铃", "信号旗")
+DRAW_ORDER = [BACKGROUND, BELL, IDLE, REACTION, FLAG]
+LEGACY = ("background", "character_idle", "character_reaction", "prop_1", "prop_2")
+LEGACY_LABELS = ("背景", "角色 · 待机", "角色 · 反应", "道具 01", "道具 02")
 ENV = {"VOLCENGINE_API_KEY": "offline-test-key", "VOLCENGINE_IMAGE_MODEL": "offline-image-model"}
 
 
@@ -32,11 +37,15 @@ def image_response(name):
 def build_run(root):
     """Only HTTP is mocked. Use real planning, normalization, QA and compositing."""
     images = iter(["lighthouse.jpg"] * 2 + ["robot.png", "fox.png"] * 4)
+    subjects = [
+        {"id": name, "label": label, "description": description}
+        for name, label, description in zip(SLOTS, LABELS, ("harbor", "stands", "jumps", "bell", "flag"))
+    ]
 
     def provider(request):
         if request.url.path.endswith("/chat/completions"):
-            parts = {"style": "warm light", "background": "harbor", "appearance": "blue robot",
-                     "idle": "stands", "reaction": "jumps", "props": ["bell", "flag"]}
+            parts = {"style": "warm light", "appearance": "blue robot", "background": subjects[0],
+                     "idle": subjects[1], "reaction": subjects[2], "props": subjects[3:]}
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(parts)}}]})
         return image_response(next(images))
 
@@ -45,6 +54,28 @@ def build_run(root):
     with patch.dict(os.environ, ENV), httpx.Client(transport=httpx.MockTransport(provider)) as client:
         with redirect_stdout(io.StringIO()):
             return run(args, client, root)
+
+
+def make_legacy(folder):
+    """Convert the private test copy to the original five-slot file layout."""
+    aliases = dict(zip(SLOTS, LEGACY))
+    spec_path = folder / "pack-spec.json"
+    spec = json.loads(spec_path.read_bytes())
+    spec.pop("layout", None)
+    spec.pop("grid_preset")
+    for slot in spec["slots"]:
+        slot["id"] = aliases[slot["id"]]
+        slot.pop("label")
+        slot.pop("state", None)
+    spec_path.write_text(json.dumps(spec))
+    meta_path = folder / "run-meta.json"
+    text = meta_path.read_text()
+    for current, old in aliases.items():
+        text = text.replace(current, old)
+        for directory in ("raw", "candidates"):
+            for path in (folder / directory).glob(f"{current}_*"):
+                path.rename(path.with_name(path.name.replace(current, old, 1)))
+    meta_path.write_text(text)
 
 
 class GachaWebTests(unittest.IsolatedAsyncioTestCase):
@@ -91,9 +122,93 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response.content, (self.folder / first["pixel_path"]).read_bytes())
         self.assertFalse(self.calls)
 
+    async def test_semantic_layout_and_crisp_defaults(self):
+        # Explicit states and kinds must still work when the background is last.
+        by_id = {s["id"]: s for s in self.spec["slots"]}
+        self.spec["slots"] = [by_id[k] for k in (REACTION, BELL, IDLE, FLAG, BACKGROUND)]
+        (self.folder / "pack-spec.json").write_text(json.dumps(self.spec))
+        detail = (await self.client.get(self.url)).json()
+        spec = detail["spec"]
+        self.assertEqual(spec["grid_preset"], "crisp")
+        self.assertEqual({s["id"]: s["label"] for s in spec["slots"]}, dict(zip(SLOTS, LABELS)))
+        self.assertEqual({c["slot"] for c in detail["meta"]["candidates"]}, set(SLOTS))
+        layout = spec["layout"]
+        self.assertEqual([layout[k] for k in ("background", "idle", "reaction")], list(SLOTS[:3]))
+        self.assertEqual(layout["draw_order"], DRAW_ORDER)
+        self.assertEqual(layout["positions"], {
+            BELL: {"x": 24, "y": 119}, IDLE: {"x": 84, "y": 119},
+            REACTION: {"x": 156, "y": 119}, FLAG: {"x": 216, "y": 119},
+        })
+
+    async def test_legacy_run_lists_rerolls_and_exports_without_migrating_files(self):
+        make_legacy(self.folder)
+        spec_path = self.folder / "pack-spec.json"
+        before = spec_path.read_bytes()
+        listing = (await self.client.get("/api/runs")).json()
+        self.assertEqual([item["run_id"] for item in listing], [self.folder.name])
+        detail = (await self.client.get(self.url)).json()
+        expected = dict(zip(LEGACY, LEGACY_LABELS))
+        self.assertEqual({s["id"]: s["label"] for s in detail["spec"]["slots"]}, expected)
+        self.assertEqual(len(detail["meta"]["candidates"]), 10)
+        self.assertEqual(detail["spec"]["layout"]["idle"], "character_idle")
+        roll = await self.client.post(f"{self.url}/slots/character_reaction/reroll", json={"idle_index": 2})
+        self.assertEqual(roll.status_code, 200, roll.text)
+        self.assertEqual(roll.json()["reference_path"], "raw/character_idle_02.png")
+        selected = dict.fromkeys(LEGACY, 1)
+        selected["character_reaction"] = 3
+        response = await self.client.post(f"{self.url}/export", json={"selected": selected})
+        self.assertEqual(response.status_code, 200)
+        with ZipFile(io.BytesIO(response.content)) as archive:
+            manifest = json.loads(archive.read("manifest.json"))
+            self.assertEqual({k: v["label"] for k, v in manifest["slots"].items()}, expected)
+            self.assertEqual(manifest["draw_order"],
+                             ["background", "prop_1", "character_idle", "character_reaction", "prop_2"])
+            self.assertEqual(archive.read("assets/character_reaction.pixel.png"),
+                             (self.folder / roll.json()["pixel_path"]).read_bytes())
+        self.assertEqual(spec_path.read_bytes(), before)
+
+    async def test_both_historical_grids_keep_their_original_spacing(self):
+        make_legacy(self.folder)
+        spec_path = self.folder / "pack-spec.json"
+        spec = json.loads(spec_path.read_bytes())
+        for char, prop, expected_x in ((32, 16, [32, 64, 96, 128]), (48, 12, [16, 56, 104, 144])):
+            with self.subTest(character=char):
+                sizes = {"background": [160, 90], "character": [char, char], "prop": [prop, prop]}
+                spec["logical_sizes"] = sizes
+                for slot in spec["slots"]:
+                    slot["logical_size"] = sizes[slot["kind"]]
+                spec_path.write_text(json.dumps(spec))
+                layout = (await self.client.get(self.url)).json()["spec"]["layout"]
+                self.assertEqual([layout["positions"][k] for k in layout["draw_order"][1:]],
+                                 [{"x": x, "y": 79} for x in expected_x])
+
+    async def test_prop_reroll_uses_spec_id_without_character_reference(self):
+        response = await self.client.post(f"{self.url}/slots/{BELL}/reroll", json={"idle_index": 2})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertNotIn("image", json.loads(self.calls[0].content))
+        card = response.json()
+        self.assertEqual(card["pixel_path"], "candidates/prop_bell_03.pixel.png")
+        self.assertEqual((await self.client.get(card["image_url"])).content,
+                         (self.folder / card["pixel_path"]).read_bytes())
+        after = json.loads(self.meta_path.read_bytes())
+        self.assertEqual(after["selected"], self.meta["selected"])
+        self.assertEqual(after["candidates"][:-1], self.meta["candidates"])
+
+    async def test_unsafe_or_duplicate_spec_ids_rejected_before_generation(self):
+        flag = next(slot for slot in self.spec["slots"] if slot["id"] == FLAG)
+        for bad_id in ("../outside", "", BELL):
+            with self.subTest(bad_id=bad_id):
+                flag["id"] = bad_id
+                (self.folder / "pack-spec.json").write_text(json.dumps(self.spec))
+                self.assertGreaterEqual((await self.client.get(self.url)).status_code, 400)
+                response = await self.client.post(f"{self.url}/slots/{BELL}/reroll", json={})
+                self.assertGreaterEqual(response.status_code, 400)
+        self.assertFalse(self.calls)
+        self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
+
     async def test_reroll_only_appends_to_reaction_using_chosen_idle(self):
         prompt = "blue robot jumps with both arms raised"
-        response = await self.client.post(f"{self.url}/slots/character_reaction/reroll",
+        response = await self.client.post(f"{self.url}/slots/{REACTION}/reroll",
                                           json={"prompt": prompt, "idle_index": 2})
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(len(self.calls), 1)
@@ -108,8 +223,9 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
             for path in (self.original / folder).iterdir():
                 self.assertEqual(path.read_bytes(), (self.folder / folder / path.name).read_bytes())
         new = after["candidates"][-1]
-        self.assertEqual((new["slot"], new["index"]), ("character_reaction", 3))
-        self.assertEqual(new["reference_path"], "raw/character_idle_02.png")
+        self.assertEqual((new["slot"], new["index"]), (REACTION, 3))
+        self.assertEqual(new["reference_path"], f"raw/{IDLE}_02.png")
+        self.assertEqual(new["pixel_path"], f"candidates/{REACTION}_03.pixel.png")
         self.assertTrue(new["qa"]["passed"])
         self.assertEqual(json.loads((self.folder / new["qa_path"]).read_bytes()), new["qa"])
         self.assertEqual((self.folder / new["raw_path"]).read_bytes(), (EXAMPLES / "robot.png").read_bytes())
@@ -120,7 +236,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         for reply in (httpx.Response(403, text=ENV["VOLCENGINE_API_KEY"]),
                       httpx.Response(200, json={"data": [{"b64_json": "bm90LWltYWdl"}]})):
             self.reply = reply
-            failure = await self.client.post(f"{self.url}/slots/prop_1/reroll", json={"prompt": "bell"})
+            failure = await self.client.post(f"{self.url}/slots/{BELL}/reroll", json={"prompt": "bell"})
             self.assertGreaterEqual(failure.status_code, 400)
             self.assertNotIn(ENV["VOLCENGINE_API_KEY"], failure.text)
             self.assertEqual(self.meta_path.read_bytes(), before)
@@ -138,17 +254,17 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
             return replace(source, target)
 
         with patch.object(Path, "replace", deny_metadata_commit):
-            response = await self.client.post(f"{self.url}/slots/prop_2/reroll", json={"prompt": "flag"})
+            response = await self.client.post(f"{self.url}/slots/{FLAG}/reroll", json={"prompt": "flag"})
         self.assertEqual(len(self.calls), 1)
         self.assertGreaterEqual(response.status_code, 400)
         self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
-        self.assertFalse(list(self.folder.rglob("prop_2_03.*")))
+        self.assertFalse(list(self.folder.rglob(f"{FLAG}_03.*")))
 
     async def test_export_zip_matches_selection_on_disk_and_in_manifest(self):
         selected = {slot: i % 2 + 1 for i, slot in enumerate(SLOTS)}
         position = {"x": 38, "y": 66}
         response = await self.client.post(f"{self.url}/export", json={
-            "selected": selected, "positions": {"character_idle": position}})
+            "selected": selected, "positions": {IDLE: position}})
         self.assertEqual(response.status_code, 200)
         self.assertIn("attachment", response.headers["content-disposition"])
         exported, = (self.folder / "export").glob("*.zip")
@@ -156,13 +272,18 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         with ZipFile(io.BytesIO(response.content)) as archive:
             manifest = json.loads(archive.read("manifest.json"))
             self.assertTrue(manifest["pack_id"])
-            for field in ("prompt", "palette", "palette_colors", "style", "perspective"):
+            for field in ("prompt", "palette", "palette_colors", "style", "perspective", "grid_preset"):
                 self.assertEqual(manifest[field], self.spec[field])
             self.assertEqual(json.loads(archive.read("palette.json")), self.spec["palette_colors"])
             self.assertEqual(set(manifest["slots"]), set(SLOTS))
-            self.assertEqual(manifest["slots"]["character_idle"]["position"], position)
+            self.assertEqual(manifest["draw_order"], DRAW_ORDER)
+            self.assertEqual(manifest["slots"][IDLE]["position"], position)
+            self.assertEqual(manifest["slots"][REACTION]["position"], {"x": 156, "y": 119})
+            slots = {s["id"]: s for s in self.spec["slots"]}
             for slot, index in selected.items():
                 asset = manifest["slots"][slot]
+                for field in ("kind", "label"):
+                    self.assertEqual(asset[field], slots[slot][field])
                 source = next(e for e in self.meta["candidates"] if e["slot"] == slot and e["index"] == index)
                 self.assertEqual(asset["path"], f"assets/{slot}.pixel.png")
                 self.assertEqual(archive.read(asset["path"]), (self.folder / source["pixel_path"]).read_bytes())
@@ -175,14 +296,14 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
     async def test_invalid_slot_and_incomplete_export_have_no_side_effects(self):
         response = await self.client.post(f"{self.url}/slots/unknown/reroll", json={"prompt": "test"})
         self.assertGreaterEqual(response.status_code, 400)
-        for selected in ({"prop_1": 1}, dict(dict.fromkeys(SLOTS, 1), prop_1=999)):
+        for selected in ({BELL: 1}, {**dict.fromkeys(SLOTS, 1), BELL: 999}, dict.fromkeys(LEGACY, 1)):
             response = await self.client.post(f"{self.url}/export", json={"selected": selected})
             self.assertGreaterEqual(response.status_code, 400)
         self.assertFalse(list((self.folder / "export").glob("*.zip")))
         self.assertFalse(self.calls)
 
     async def test_cross_origin_and_form_posts_cannot_trigger_generation(self):
-        path = f"{self.url}/slots/prop_1/reroll"
+        path = f"{self.url}/slots/{BELL}/reroll"
         payload = {"prompt": "bell"}
         external = await self.client.post(path, json=payload, headers={"Origin": "https://example.org"})
         form = await self.client.post(path, data=payload)

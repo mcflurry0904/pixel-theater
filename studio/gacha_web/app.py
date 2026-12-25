@@ -85,8 +85,9 @@ def create_app(runs=STUDIO / "runs", transport=None):
     @app.get("/api/runs/{run_id}/images/{slot_id}/{index}")
     def image(run_id: str, slot_id: str, index: int):
         folder = directory(run_id)
-        _, meta = load_run(folder)
-        return FileResponse(pixel_file(folder, candidate(meta, slot_id, index)), media_type="image/png")
+        spec, meta = load_run(folder)
+        entry = candidate(spec, meta, slot_id, index)
+        return FileResponse(pixel_file(folder, entry), media_type="image/png")
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/reroll")
     def redraw(run_id: str, slot_id: str, body: Roll):

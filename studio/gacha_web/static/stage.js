@@ -1,7 +1,6 @@
 import {icon} from './icons.js'
 
 const $ = id => document.getElementById(id)
-const order = ['prop_1', 'character_idle', 'character_reaction', 'prop_2']
 const canvas = $('scene'), ctx = canvas.getContext('2d')
 const port = $('port')
 
@@ -12,35 +11,40 @@ function rounded(value) {
 }
 
 export function positionsFor(spec) {
-  const [w,h] = spec.logical_sizes.background
-  const fractions = [.1,.35,.65,.9]
-  return Object.fromEntries(order.map((slot,i) =>
-    [slot, {x:rounded(w*fractions[i]),y:rounded(h*.88)}]))
+  // Keep the original positions intact for reset, including after a drag.
+  const positions = Object.create(null)
+  for (const [id,point] of Object.entries(spec.layout.positions)) positions[id] = {...point}
+  return positions
 }
 
 export function stage(onChange) {
-  let data, zoom, grid = false, hover = null, drag = null
+  let data, order, zoom, fitting = true, grid = false, hover = null, drag = null
   const arrows = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}
 
   function load(run) {
     data = run
+    const {draw_order,background} = run.spec.layout
+    order = draw_order.filter(id => id!==background)
     hover = drag = null
     fit()
   }
 
   function fit() {
-    const [w,h] = data.spec.logical_sizes.background
-    const limit = Math.floor(Math.min(port.clientWidth / w, port.clientHeight / h))
-    scale(limit>=6 ? 6 : limit>=4 ? 4 : Math.max(1,limit))
+    const [w,h] = data.size
+    // Ignore scrollbars from a previous, larger zoom when fitting the canvas.
+    const limit = Math.floor(Math.min(port.offsetWidth / w, port.offsetHeight / h))
+    scale(Math.max(1,Math.min(8,limit)),true)
   }
 
-  function scale(next) {
+  function scale(next,auto=false) {
+    fitting = auto
     zoom = next
     document.querySelectorAll('[data-zoom]').forEach(btn =>
-      btn.setAttribute('aria-pressed', Number(btn.dataset.zoom) === zoom))
-    $('fit').setAttribute('aria-pressed',zoom<4)
-    canvas.width = data.spec.logical_sizes.background[0] * zoom
-    canvas.height = data.spec.logical_sizes.background[1] * zoom
+      btn.setAttribute('aria-pressed', !fitting && Number(btn.dataset.zoom)===zoom))
+    $('fit').setAttribute('aria-pressed',fitting)
+    $('fit').textContent = fitting ? `适应 ${zoom}×` : '适应'
+    canvas.width = data.size[0] * zoom
+    canvas.height = data.size[1] * zoom
     ctx.imageSmoothingEnabled = false
     port.scrollLeft = (canvas.width-port.clientWidth)/2
     port.scrollTop = (canvas.height-port.clientHeight)/2
@@ -59,8 +63,9 @@ export function stage(onChange) {
   function draw() {
     if (!data) return
     ctx.clearRect(0,0,canvas.width,canvas.height)
-    const bg = data.picks.background
-    if (bg?.img && !data.hidden.has('background')) ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
+    const {background} = data.spec.layout
+    const bg = data.picks[background]
+    if (bg?.img && !data.hidden.has(background)) ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
     for (const id of order) {
       const s = sprite(id)
       if (s) ctx.drawImage(s.img,s.x*zoom,s.y*zoom,s.w*zoom,s.h*zoom)
@@ -87,14 +92,14 @@ export function stage(onChange) {
       input.value = point?.[coord] ?? ''
       input.placeholder = '—'
       input.min = 0
-      input.max = data.spec.logical_sizes.background[coord === 'x' ? 0 : 1]
+      input.max = data.size[coord === 'x' ? 0 : 1]
     }
   }
 
   function move(x,y) {
     const point = data.positions[data.active]
     if (!point) return
-    const [w,h] = data.spec.logical_sizes.background
+    const [w,h] = data.size
     point.x = Math.min(w,Math.max(0,Math.round(x)))
     point.y = Math.min(h,Math.max(0,Math.round(y)))
     draw()
@@ -174,6 +179,9 @@ export function stage(onChange) {
     onChange(false)
   }
   $('fit').onclick = fit
+  new ResizeObserver(() => {
+    if (data && fitting) fit()
+  }).observe(port,{box:'border-box'})
   $('grid').onclick = () => {
     grid = !grid
     $('grid').setAttribute('aria-pressed',grid)
@@ -189,7 +197,8 @@ export function stage(onChange) {
   document.addEventListener('fullscreenchange', () => {
     $('expand').title = document.fullscreenElement ? '退出全屏' : '展开舞台'
     $('expand').innerHTML = icon(document.fullscreenElement ? 'shrink' : 'expand')
-    scale(zoom)
+    if (fitting) fit()
+    else scale(zoom)
   })
   return {load, draw}
 }

@@ -5,14 +5,14 @@ import re
 from pathlib import Path
 
 from studio.pack_gen.service import PackError
+from studio.pack_gen.slots import layout_for, normalize_slots
 
-SLOTS = ("background", "character_idle", "character_reaction", "prop_1", "prop_2")
-RUN_ID = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
+SAFE_NAME = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
 
 
 def run_directory(runs: Path, run_id: str) -> Path:
     path = runs / run_id
-    if not RUN_ID.fullmatch(run_id) or path.is_symlink() or not path.is_dir():
+    if not SAFE_NAME.fullmatch(run_id) or path.is_symlink() or not path.is_dir():
         raise FileNotFoundError
     return path
 
@@ -22,7 +22,7 @@ def safe_file(directory: Path, path: str, folder: str) -> Path:
     if not isinstance(path, str) or "\\" in path or "\0" in path:
         raise PackError("无效的批次文件路径")
     name = Path(path)
-    if len(name.parts) != 2 or name.parts[0] != folder or name.name == "..":
+    if path != f"{folder}/{name.name}" or not SAFE_NAME.fullmatch(name.name):
         raise PackError("无效的批次文件路径")
     file = directory / name
     if file.parent.is_symlink() or file.is_symlink() or not file.is_file():
@@ -42,9 +42,19 @@ def read_json(file):
 def load_run(directory: Path) -> tuple[dict, dict]:
     spec = read_json(directory / "pack-spec.json")
     meta = read_json(directory / "run-meta.json")
-    if not isinstance(meta.get("candidates"), list) or not isinstance(spec.get("slots"), list):
-        raise PackError("批次缺少槽位或候选记录")
+    if not isinstance(meta.get("candidates"), list):
+        raise PackError("批次缺少候选记录")
+    spec["slots"] = normalize_slots(spec.get("slots"))
+    spec["layout"] = layout_for(spec)
     return spec, meta
+
+
+def candidates(spec, meta):
+    """Expose only candidates belonging to this spec, without editing the run log."""
+    ids = {slot["id"] for slot in spec["slots"]}
+    return [e for e in meta["candidates"]
+            if isinstance(e, dict) and isinstance(e.get("slot"), str) and e["slot"] in ids
+            and type(e.get("index")) is int and e["index"] > 0]
 
 
 def list_runs(runs):
@@ -58,7 +68,7 @@ def list_runs(runs):
             items.append({
                 "run_id": path.name, "prompt": spec["prompt"],
                 "started_at": meta.get("started_at"), "provider": meta["provider"],
-                "count": len(meta["candidates"]), "status": meta.get("status", "completed"),
+                "count": len(candidates(spec, meta)), "status": meta.get("status", "completed"),
             })
         except (OSError, ValueError, KeyError, PackError):
             # An incomplete or damaged run should not hide the rest of the library.
@@ -66,9 +76,9 @@ def list_runs(runs):
     return sorted(items, key=lambda r: (r["started_at"] or "", r["run_id"]), reverse=True)
 
 
-def candidate(meta, slot, index):
-    for entry in meta["candidates"]:
-        if slot in SLOTS and entry.get("slot") == slot and entry.get("index") == index:
+def candidate(spec, meta, slot, index):
+    for entry in candidates(spec, meta):
+        if entry["slot"] == slot and entry["index"] == index:
             return entry
     raise PackError("该槽位不存在指定的候选图")
 
@@ -95,9 +105,7 @@ def with_qa(directory, entry):
 def detail(directory):
     spec, meta = load_run(directory)
     visible = []
-    for entry in meta["candidates"]:
-        if entry.get("slot") not in SLOTS:
-            continue
+    for entry in candidates(spec, meta):
         try:
             visible.append(with_qa(directory, entry))
         except (PackError, OSError, ValueError, KeyError):

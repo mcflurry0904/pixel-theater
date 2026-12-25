@@ -2,11 +2,8 @@ import {icon} from './icons.js'
 import {stage,positionsFor} from './stage.js'
 
 const $ = id => document.getElementById(id)
-const slots = {
-  background:['背景','view'], character_idle:['角色 · 待机','person'],
-  character_reaction:['角色 · 反应','spark'], prop_1:['道具 01','box'], prop_2:['道具 02','box']
-}
-const ids = Object.keys(slots)
+const slotTitle = slot => `${slot.label} · ${slot.id}`
+const slotSection = id => $('slot-'+id)
 const pad = n => String(Number(n)).padStart(2,'0')
 let current, timer, requestId = 0, pending = false, rollingSlot, rollingRun
 const screen = stage(refresh => {
@@ -46,7 +43,7 @@ document.addEventListener('click', e => {
 })
 
 function selections() {
-  return Object.fromEntries(ids.map(k => [k,current.picks[k]?.index]))
+  return Object.fromEntries(current.spec.slots.map(({id}) => [id,current.picks[id]?.index]))
 }
 function save() {
   try {
@@ -69,17 +66,18 @@ async function prepare(entry) {
 function initState(spec,meta) {
   let saved
   try {saved=JSON.parse(localStorage.getItem('gacha:'+meta.run_id))} catch {}
-  const picks = {}, positions = positionsFor(spec)
-  for (const id of ids) {
+  const picks = Object.create(null), positions = positionsFor(spec)
+  for (const {id} of spec.slots) {
     const cards = meta.candidates.filter(c => c.slot===id && c.img)
     picks[id] = cards.find(c=>c.index===saved?.selected?.[id])
       ?? cards.find(c=>c.pixel_path===meta.selected?.[id])
       ?? cards.find(c=>c.qa.passed) ?? cards[0]
     const pos = saved?.positions?.[id]
-    if (id!=='background' && Number.isInteger(pos?.x) && Number.isInteger(pos?.y)) positions[id]=pos
+    if (positions[id] && Number.isInteger(pos?.x) && Number.isInteger(pos?.y)) positions[id]=pos
   }
-  const active = ids.includes(saved?.active) ? saved.active : 'character_idle'
-  return {meta,spec,picks,positions,active,hidden:new Set()}
+  const active = spec.slots.some(s=>s.id===saved?.active) ? saved.active : spec.layout.idle
+  const size = spec.slots.find(s=>s.id===spec.layout.background).logical_size
+  return {meta,spec,picks,positions,active,size,hidden:new Set()}
 }
 
 async function openRun(id) {
@@ -93,7 +91,7 @@ async function openRun(id) {
     $('empty').hidden = true
     document.querySelector('main').hidden = false
     $('concept').textContent = $('concept').title = spec.prompt
-    $('size').textContent = spec.logical_sizes.background.join(' × ')
+    $('size').textContent = current.size.join(' × ')
     $('view').textContent = spec.perspective==='side_view' ? '侧视图' : '俯视图'
     $('palette-name').textContent = spec.palette
     const colors = spec.palette_colors
@@ -162,12 +160,12 @@ function thumbnail(entry, target, small=false) {
   const img = entry.img.cloneNode()
   img.alt = ''
   const {naturalWidth:w,naturalHeight:h} = entry.img
-  if (entry.slot==='background') {
+  if (entry.slot===current.spec.layout.background) {
     img.className='bg'
   } else {
     // Fit whole logical pixels in the preview, including tiny props.
     const scale = small ? Math.max(1,Math.min(4,Math.floor(42/Math.max(w,h)))) :
-      Math.max(1,Math.min(10,Math.floor(130/h),Math.floor(140/w)))
+      Math.max(1,Math.min(10,Math.floor(128/h),Math.floor(140/w)))
     img.width = w*scale
     img.height = h*scale
   }
@@ -177,19 +175,24 @@ function thumbnail(entry, target, small=false) {
 function renderLayers() {
   const list = $('layer-list')
   list.replaceChildren()
-  for (const id of ids) {
-    const name = slots[id][0], entry = current.picks[id]
+  for (const slot of current.spec.slots) {
+    const {id,label} = slot, entry = current.picks[id]
     const choices = current.meta.candidates.filter(c=>c.slot===id && c.img)
     const row = document.createElement('div')
     const hidden = current.hidden.has(id)
+    row.dataset.slot = id
     row.className = 'row layer'+(id===current.active?' active':'')+(hidden?' off':'')
     row.innerHTML = `<button class="choose" aria-pressed="${id===current.active}">
-        <span class="layer-thumb"></span><span><span class="name">${name}</span>
+        <span class="layer-thumb"></span><span><span class="name"></span>
         <small>${entry ? '候选 '+pad(entry.index) : '未选择'}</small></span></button>
       <span class="row layer-tools">
-        <button class="next" title="切换${name}的下一张候选">${icon('swap')}</button>
-        <button class="eye" title="${hidden?'显示':'隐藏'}${name}（仅预览）">${icon(hidden?'hidden':'eye')}</button>
+        <button class="next">${icon('swap')}</button>
+        <button class="eye">${icon(hidden?'hidden':'eye')}</button>
       </span>`
+    row.querySelector('.name').textContent = label
+    row.querySelector('.choose').title = slotTitle(slot)
+    row.querySelector('.eye').title = `${hidden?'显示':'隐藏'}${label}（仅预览）`
+    row.querySelector('.next').title = `切换${label}的下一张候选`
     thumbnail(entry,row.querySelector('.layer-thumb'),true)
     row.querySelector('.choose').onclick = () => {
       current.active=id
@@ -217,7 +220,7 @@ function select(entry) {
   current.picks[id] = entry
   current.hidden.delete(id)
   current.active = id
-  for (const item of $(id).querySelectorAll('.card')) {
+  for (const item of slotSection(id).querySelectorAll('.card')) {
     item.setAttribute('aria-pressed', Number(item.dataset.index) === entry.index)
   }
   renderLayers()
@@ -226,7 +229,7 @@ function select(entry) {
   save()
 }
 
-function card(entry) {
+function card(entry,slot) {
   const btn = document.createElement('button')
   const qa = entry.qa
   btn.className='card'
@@ -244,7 +247,7 @@ function card(entry) {
       <small class="${qa.mixels_warning?'fail':''}">Mixels ${qa.mixels_warning?'警告':'✓'}</small>`
     stats.querySelector('.dims').textContent = qa.logical_size.width+'×'+qa.logical_size.height
     stats.querySelector('.colors').textContent = qa.unique_colors.count+' 色'
-    btn.title = `${slots[entry.slot][0]} · 候选 ${entry.index} · Mixels ${qa.mixels_warning?'警告':'无告警'} · 半透明像素 ${qa.semi_transparent_pixels}`
+    btn.title = `${slotTitle(slot)} · 候选 ${entry.index} · Mixels ${qa.mixels_warning?'警告':'无告警'} · 半透明像素 ${qa.semi_transparent_pixels}`
   } else btn.querySelector('.stats').textContent = '图像或质检文件不可用'
   btn.onclick = () => select(entry)
   return btn
@@ -252,44 +255,49 @@ function card(entry) {
 
 function summary() {
   const total = current.meta.candidates.length
-  const picked = ids.filter(id=>current.picks[id])
-  const pass = picked.filter(id=>current.picks[id].qa.passed).length
+  const needed = current.spec.slots.length
+  const picked = Object.values(current.picks).filter(Boolean)
+  const pass = picked.filter(entry=>entry.qa.passed).length
   $('count').textContent = total+' 张'
-  $('summary').textContent = `已选 ${picked.length} / 5　·　${pass===5?'全部通过 QA':pass+' 张通过 QA'}`
-  $('summary').classList.toggle('error',pass!==5)
-  $('export').disabled = picked.length!==5
+  $('summary').textContent = `已选 ${picked.length} / ${needed}　·　${pass===needed?'全部通过 QA':pass+' 张通过 QA'}`
+  $('summary').classList.toggle('error',pass!==needed)
+  $('export').disabled = picked.length!==needed
 }
 
 function renderDeck() {
   $('deck').replaceChildren()
-  for (const id of ids) {
-    const [name,symbol] = slots[id]
-    const slot = document.createElement('section')
-    slot.id = id
-    slot.innerHTML = `<div class="row slot-head">${icon(symbol)}<h3>${name}</h3>
-      <button class="reroll" title="编辑提示词并重抽${name}">${icon('dice')}重抽 1 张</button></div>`
-    slot.querySelector('button').onclick = () => showRoll(id)
-    for (const entry of current.meta.candidates.filter(c=>c.slot===id)) slot.append(card(entry))
-    $('deck').append(slot)
+  for (const slot of current.spec.slots) {
+    const {id,kind,label,state} = slot
+    const symbol = kind==='background' ? 'view' : kind==='prop' ? 'box' : state==='reaction' ? 'spark' : 'person'
+    const section = document.createElement('section')
+    section.id = 'slot-'+id
+    section.dataset.slot = id
+    section.innerHTML = `<div class="row slot-head">${icon(symbol)}<h3></h3>
+      <button class="reroll">${icon('dice')}重抽 1 张</button></div>`
+    const title = section.querySelector('h3'), reroll = section.querySelector('button')
+    title.textContent = label
+    title.title = slotTitle(slot)
+    reroll.title = '编辑提示词并重抽'+label
+    reroll.onclick = () => showRoll(slot)
+    for (const entry of current.meta.candidates.filter(c=>c.slot===id)) section.append(card(entry,slot))
+    $('deck').append(section)
   }
   summary()
 }
 
-const originalPrompt = () => rollingRun.spec.slots.find(s=>s.id===rollingSlot).prompt
 function showRoll(slot) {
   rollingRun = current
   rollingSlot = slot
-  $('roll-title').textContent = '重抽 · '+slots[slot][0]
-  const spec = current.spec.slots.find(s=>s.id===slot)
-  $('roll-meta').textContent = [current.meta.provider.toUpperCase(),spec.logical_size.join('×'),current.spec.palette].join('  /  ')
-  $('prompt').value = current.picks[slot]?.prompt || originalPrompt()
+  $('roll-title').textContent = '重抽 · '+slot.label
+  $('roll-meta').textContent = [slot.id,current.meta.provider.toUpperCase(),slot.logical_size.join('×'),current.spec.palette].join('  /  ')
+  $('prompt').value = current.picks[slot.id]?.prompt || slot.prompt
   $('roll-msg').classList.remove('error')
   $('roll-msg').textContent = '使用当前通道生成 1 张新候选，保留现有选卡。将消耗生图额度。'
   $('roll').showModal()
 }
 $('close').onclick = $('cancel').onclick = () => $('roll').close()
 $('roll').oncancel = e => { if (pending) e.preventDefault() }
-$('restore').onclick = () => $('prompt').value=originalPrompt()
+$('restore').onclick = () => $('prompt').value=rollingSlot.prompt
 function busy(value) {
   pending = value
   for (const control of $('roll-form').elements) control.disabled=value
@@ -304,20 +312,20 @@ $('roll-form').onsubmit = async e => {
   $('roll-msg').textContent = '正在生图并执行像素质检，请勿关闭页面…'
   try {
     const run = rollingRun, slot = rollingSlot
-    const result = await api(`/${run.meta.run_id}/slots/${slot}/reroll`,{
-      prompt:$('prompt').value, idle_index:run.picks.character_idle?.index
+    const result = await api(`/${run.meta.run_id}/slots/${slot.id}/reroll`,{
+      prompt:$('prompt').value, idle_index:run.picks[run.spec.layout.idle]?.index
     })
     const entry = await result.json()
     await prepare(entry)
     run.meta.candidates.push(entry)
     $('roll').close()
     if (run===current) {
-      const btn = card(entry)
-      $(slot).append(btn)
+      const btn = card(entry,slot)
+      slotSection(slot.id).append(btn)
       summary()
       renderLayers()
       btn.scrollIntoView({behavior:'smooth',block:'nearest'})
-      message(`${slots[slot][0]}已追加候选 #${pad(entry.index)} · ${entry.qa.passed?'PASS':'FAIL'}，原选卡已保留`)
+      message(`${slot.label}已追加候选 #${pad(entry.index)} · ${entry.qa.passed?'PASS':'FAIL'}，原选卡已保留`)
     }
   } catch(error) {
     $('roll-msg').classList.add('error')
@@ -338,7 +346,7 @@ $('export').onclick = async () => {
     a.href = URL.createObjectURL(blob)
     a.click()
     setTimeout(()=>URL.revokeObjectURL(a.href),30000)
-    message('已导出 5 张定稿图、调色板与 manifest.json')
+    message(`已导出 ${run.spec.slots.length} 张定稿图、调色板与 manifest.json`)
   } catch(error) {message(error.message,true)}
   finally {button.querySelector('span').textContent='导出定稿套图';summary()}
 }

@@ -25,10 +25,17 @@ from .pipeline import STUDIO, composite, pixel_core, run
 from .planner import plan
 from .providers import PROVIDERS, ImageRequest
 from .service import PackError
+from .slots import layout_for, normalize_slots
 
 PARTS = {
-    "style": "warm highlights", "background": "office", "appearance": "clerk in rust tie",
-    "idle": "standing", "reaction": "jumps", "props": ["cup", "telephone"],
+    "style": "warm highlights", "appearance": "clerk in rust tie",
+    "background": {"id": "background_office", "label": "复古办公室", "description": "office"},
+    "idle": {"id": "character_clerk_idle", "label": "职员待机", "description": "standing"},
+    "reaction": {"id": "character_clerk_reaction", "label": "职员惊呼", "description": "jumps"},
+    "props": [
+        {"id": "prop_soda_can", "label": "汽水罐", "description": "soda can"},
+        {"id": "prop_red_popsicle", "label": "红豆冰棍", "description": "red popsicle"},
+    ],
 }
 EXAMPLES = STUDIO / "pixel_core" / "examples"
 
@@ -66,6 +73,16 @@ class PackTests(unittest.TestCase):
                         arguments()
                     self.assertEqual(error.exception.code, 2)
 
+    def test_grid_preset_cli(self):
+        for flags, preset in (([], "crisp"), (["--grid-preset", "retro"], "retro"),
+                              (["--grid-preset", "crisp"], "crisp")):
+            with patch.object(sys, "argv", ["pack_gen", "office", *flags]):
+                self.assertEqual(arguments().grid_preset, preset)
+        with patch.object(sys, "argv", ["pack_gen", "office", "--grid-preset", "huge"]):
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                arguments()
+            self.assertEqual(error.exception.code, 2)
+
     def test_pale_contact_shadow_does_not_shift_anchor(self):
         source = self.folder / "sprite.png"
         image = Image.new("RGB", (48, 48), "white")
@@ -85,11 +102,15 @@ class PackTests(unittest.TestCase):
         sprite = Image.new("RGBA", (25, 20), "red")
         sprite.putpixel((9, 13), (255, 255, 255, 255))
         sprite.save(self.folder / "sprite.png")
-        selected = {"background": {"pixel_path": "bg.png"}}
-        for key in ("prop_1", "character_idle", "character_reaction", "prop_2"):
-            anchor = {"x": 12.5, "y": 20} if key == "character_idle" else {"x": 100, "y": 200}
-            selected[key] = {"pixel_path": "sprite.png", "qa": {"anchor": anchor}}
-        composite(self.folder, selected)
+        selected = {
+            "office": {"pixel_path": "bg.png"},
+            "clerk": {"pixel_path": "sprite.png", "qa": {"anchor": {"x": 13, "y": 20}}},
+            "cup": {"pixel_path": "sprite.png", "qa": {"anchor": {"x": 100, "y": 200}}},
+        }
+        composite(self.folder, selected, {
+            "background": "office", "draw_order": ["office", "clerk", "cup"],
+            "positions": {"clerk": {"x": 4, "y": 7}, "cup": {"x": 1, "y": 7}},
+        })
         with Image.open(self.folder / "composite_preview8x.png") as preview:
             self.assertEqual(preview.size, (80, 64))
             self.assertEqual(preview.getpixel((0, 0)), (255, 255, 255, 255))
@@ -123,6 +144,7 @@ class PackTests(unittest.TestCase):
         custom.write_text('["000000", "#ffffff", "#66AAFF"]')
         self.args.palette = str(custom)
         self.args.perspective = "top_down"
+        self.args.grid_preset = "retro"
         calls = []
         os.environ["VOLCENGINE_PLANNER_MODEL"] = "test-plan"
         os.environ["VOLCENGINE_IMAGE_MODEL"] = "test-image"
@@ -142,6 +164,7 @@ class PackTests(unittest.TestCase):
         directory = run(self.args, self.client(handle), self.folder)
         self.assertEqual(len(calls), 10)
         spec = json.loads((directory / "pack-spec.json").read_text())
+        self.assertEqual(spec["grid_preset"], "retro")
         self.assertEqual([s["logical_size"] for s in spec["slots"]],
                          [[160, 90], [48, 48], [48, 48], [12, 12], [12, 12]])
         self.assertEqual(json.loads((directory / "palette.json").read_text()), spec["palette_colors"])
@@ -171,7 +194,7 @@ class PackTests(unittest.TestCase):
             self.assertTrue(qa["passed"])
             self.assertEqual(qa["palette"], "palette.json")
             with Image.open(directory / entry["pixel_path"]) as pixel:
-                if entry["slot"] == "background":
+                if entry["slot"] == "background_office":
                     self.assertEqual(pixel.size, (160, 90))
                     self.assertEqual(pixel.getchannel("A").getextrema(), (255, 255))
                 else:
@@ -182,6 +205,49 @@ class PackTests(unittest.TestCase):
             pixels = np.asarray(preview)
             np.testing.assert_array_equal(pixels, pixels[::8, ::8].repeat(8, 0).repeat(8, 1))
 
+    def test_crisp_semantic_plan_through_composite(self):
+        def handle(req):
+            if req.url.path.endswith("/chat/completions"):
+                return planning_response(dict(PARTS, grid_preset="retro", logical_sizes={}))
+            return httpx.Response(200, json={"data": [{"b64_json": encoded(self.png)}]})
+
+        self.args.candidates = 1
+        directory = run(self.args, self.client(handle), self.folder)
+        spec = json.loads((directory / "pack-spec.json").read_text())
+        meta = json.loads((directory / "run-meta.json").read_text())
+        self.assertEqual(spec["grid_preset"], "crisp")
+        self.assertEqual(spec["logical_sizes"], {
+            "background": [240, 135], "character": [64, 64], "prop": [20, 20],
+        })
+        subjects = [PARTS["background"], PARTS["idle"], PARTS["reaction"], *PARTS["props"]]
+        self.assertEqual([s["id"] for s in spec["slots"]], [s["id"] for s in subjects])
+        self.assertEqual([s["label"] for s in spec["slots"]], [s["label"] for s in subjects])
+        for slot in spec["slots"]:
+            key = slot["id"]
+            self.assertEqual(slot["logical_size"], spec["logical_sizes"][slot["kind"]])
+            w, h = slot["logical_size"]
+            self.assertIn(f"{w}x{h} logical pixel grid", slot["prompt"])
+            self.assertEqual(meta["selected"][key], f"candidates/{key}_01.pixel.png")
+            with Image.open(directory / meta["selected"][key]) as pixel:
+                self.assertLessEqual(pixel.width, w)
+                self.assertLessEqual(pixel.height, h)
+                if slot["kind"] == "background":
+                    self.assertEqual(pixel.size, (w, h))
+        with Image.open(directory / meta["composite_path"]) as preview:
+            self.assertEqual(preview.size, (1920, 1080))
+            pixels = np.asarray(preview)
+            np.testing.assert_array_equal(pixels, pixels[::8, ::8].repeat(8, 0).repeat(8, 1))
+
+    def test_explicit_state_survives_slot_reordering(self):
+        spec = plan(self.client(lambda req: planning_response()), "office", "side_view", "pico8", [], 1)
+        slots = spec["slots"]
+        spec["slots"] = normalize_slots([slots[i] for i in (2, 3, 0, 1, 4)])
+        layout = layout_for(spec)
+        self.assertEqual(layout["draw_order"], ["background_office", "prop_soda_can",
+                         "character_clerk_idle", "character_clerk_reaction", "prop_red_popsicle"])
+        self.assertEqual(layout["idle"], "character_clerk_idle")
+        self.assertEqual(layout["reaction"], "character_clerk_reaction")
+
     def test_first_qualified_candidate_and_missing_slot(self):
         def handle(req):
             if req.url.path.endswith("/chat/completions"):
@@ -189,26 +255,40 @@ class PackTests(unittest.TestCase):
             return httpx.Response(200, content=self.png, headers={"X-Model-Id": "test-model"})
 
         def checks(directory, raw, slot, palette):
-            passed = raw.stem.endswith("_02") and slot["id"] != "prop_1"
+            passed = raw.stem.endswith("_02") and slot["id"] != "prop_soda_can"
             return {"qa": {"passed": passed}, "pixel_path": raw.name}
 
         self.args.provider = "colab"
         with patch("studio.pack_gen.pipeline.pixel_core", checks):
-            with self.assertRaisesRegex(PackError, "prop_1"):
+            with self.assertRaisesRegex(PackError, "prop_soda_can"):
                 run(self.args, self.client(handle), self.folder)
         directory = next(self.folder.iterdir())
         meta = json.loads((directory / "run-meta.json").read_text())
         self.assertEqual(meta["status"], "failed")
         self.assertEqual(len(meta["candidates"]), 10)
         for item in meta["candidates"][4:6]:
-            self.assertEqual(item["reference_path"], "raw/character_idle_02.png")
+            self.assertEqual(item["reference_path"], "raw/character_clerk_idle_02.png")
         self.assertFalse((directory / "composite_preview8x.png").exists())
 
     def test_reject_invalid_plans(self):
-        for changes in ({"props": []}, {"style": 1}, {"props": ["cup", "cup"]}, {"idle": ""}):
+        for changes in ({"props": []}, {"style": 1}, {"props": PARTS["props"][:1] * 2},
+                        {"idle": ""}, {"reaction": dict(PARTS["reaction"], description="standing")}):
             with self.assertRaises(PackError):
                 plan(self.client(lambda r: planning_response(dict(PARTS, **changes))),
                      "idea", "side_view", "pico8", [], 1)
+
+    def test_invalid_names_fail_before_image_requests(self):
+        first, second = PARTS["props"]
+        for changes in ({"id": first["id"]}, {"id": "prop_2"}, {"id": "prop_cookie/../../bad"},
+                        {"id": "prop_Can"}, {"id": "prop_x__y"}, {"id": "prop_x_"},
+                        {"id": "prop_" + "z" * 44}, {"label": "   "}, {"label": "popsicle"},
+                        {"label": None}):
+            def handle(req):
+                self.assertTrue(req.url.path.endswith("/chat/completions"))
+                return planning_response(dict(PARTS, props=[first, dict(second, **changes)]))
+
+            with self.subTest(changes=changes), self.assertRaises(PackError):
+                run(self.args, self.client(handle), self.folder)
 
     def test_hf_and_colab_requests(self):
         def handle(req):

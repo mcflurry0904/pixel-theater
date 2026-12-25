@@ -13,23 +13,29 @@ from studio.pack_gen.providers import PROVIDERS, ImageRequest
 from studio.pack_gen.service import PackError
 from studio.pixel_core.core import PALETTES, load_palette
 
-from .runs import SLOTS, candidate, load_run, safe_file
+from .runs import candidate, candidates, load_run, safe_file
 
 
 _locks = {}
 _REFERENCE_DIRECTIVE = "Preserve the reference character's exact identity and outfit. Change the pose. "
 
 
-def _idle_reference(directory, meta, idle_index):
+def _idle_reference(directory, spec, meta, idle_index):
+    idle_id = spec["layout"]["idle"]
     if idle_index is not None:
-        chosen = candidate(meta, "character_idle", idle_index)
+        chosen = candidate(spec, meta, idle_id, idle_index)
     else:
-        idle = [c for c in meta["candidates"] if c["slot"] == "character_idle"]
-        selected = meta.get("selected", {}).get("character_idle")
+        idle = [c for c in candidates(spec, meta) if c["slot"] == idle_id]
+        selected = meta.get("selected", {}).get(idle_id)
         chosen = next((c for c in idle if selected and c.get("pixel_path") == selected), None)
         if not chosen:
-            chosen = next((c for c in idle if c.get("qa", {}).get("passed")), None)
-    return safe_file(directory, chosen.get("raw_path"), "raw") if chosen else None
+            chosen = next((c for c in idle if (c.get("qa") or {}).get("passed")), None)
+    if not chosen:
+        return None
+    path = safe_file(directory, chosen.get("raw_path"), "raw")
+    if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        raise PackError("待机原图必须是 PNG 或 JPEG")
+    return path
 
 
 def _next_index(directory, entries, slot_id):
@@ -63,33 +69,29 @@ def _publish(directory, stage, meta, entry):
 def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | None,
            client: httpx.Client) -> dict:
     """Serialize one run's read/modify/write cycle in the local server."""
-    if slot_id not in SLOTS:
-        raise PackError("未知槽位")
     directory = directory.resolve()
     with _locks.setdefault(directory, Lock()):
         spec, meta = load_run(directory)
         if meta.get("status") == "running":
             raise PackError("该批次仍在生成，请稍后重试")
         slot = next((s for s in spec["slots"] if s["id"] == slot_id), None)
-        if not slot or meta["provider"] not in PROVIDERS:
-            raise PackError("该批次缺少槽位或生图通道配置")
-        size = slot.get("logical_size")
-        if not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and n > 0 for n in size):
-            raise PackError("该槽位的逻辑尺寸无效")
+        if slot is None:
+            raise PackError("未知槽位")
+        if meta["provider"] not in PROVIDERS:
+            raise PackError("该批次缺少生图通道配置")
         text = (slot["prompt"] if prompt is None else prompt).strip()
         if not text:
             raise PackError("提示词不能为空")
         provider = PROVIDERS[meta["provider"]](client)
         reference = None
-        if slot_id == "character_reaction" and provider.supports_reference:
-            reference = _idle_reference(directory, meta, idle_index)
+        if slot_id == spec["layout"]["reaction"] and provider.supports_reference:
+            reference = _idle_reference(directory, spec, meta, idle_index)
             if reference and not text.startswith(_REFERENCE_DIRECTIVE):
                 text = _REFERENCE_DIRECTIVE + text
 
-        existing = meta["candidates"]
-        index = _next_index(directory, existing, slot_id)
-        seed = (meta.get("base_seed", 42) + len(existing)) % (2 ** 31)
-        request = ImageRequest(text, tuple(size), seed, reference)
+        index = _next_index(directory, candidates(spec, meta), slot_id)
+        seed = (meta.get("base_seed", 42) + len(meta["candidates"])) % (2 ** 31)
+        request = ImageRequest(text, tuple(slot["logical_size"]), seed, reference)
         start = monotonic()
         try:
             with TemporaryDirectory(dir=directory, prefix=".reroll-") as temp:
@@ -105,7 +107,7 @@ def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | 
 
                 result = provider.generate(request)
                 generation_seconds = elapsed(start)
-                raw = save_raw(stage, f"{slot_id}_{index:02d}", result.content)
+                raw = save_raw(stage, f"{slot['id']}_{index:02d}", result.content)
                 entry = {
                     "slot": slot_id, "index": index, "provider": meta["provider"],
                     "model": result.model, "prompt": text, "requested_seed": seed,

@@ -50,7 +50,7 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
 .tools {gap:8px;margin-left:auto}
 .zoom {border:1px solid var(--stroke);border-radius:7px;background:var(--well);padding:3px;gap:2px}
 .zoom button {height:24px;min-width:38px;color:#a2aec2;font:600 13px var(--mono);border-radius:4px}
-#fit {display:none;font:12px system-ui}
+#fit {min-width:56px;font:12px system-ui}
 .zoom button[aria-pressed=true],.icon[aria-pressed=true] {color:var(--mint);background:#234038}
 .zoom button:not([aria-pressed=true]):hover,.icon:hover,.layer-tools button:hover {background:#293140;color:white}
 .icon,.layer-tools button {height:32px;width:32px;color:#acb7c9}
@@ -88,11 +88,13 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
 .text-btn,.reroll {color:#aeb9ca;font-size:12px;gap:5px}
 .text-btn svg,.reroll svg {width:15px;height:15px}
 #layer-list {flex:1;display:grid;grid-template-rows:repeat(5,1fr);padding:12px;gap:6px}
-.layer {border-radius:8px;border:1px solid transparent;gap:2px;padding:7px 8px 7px 10px;min-height:50px}
+.layer {border-radius:8px;border:1px solid transparent;gap:2px;padding:7px 8px 7px 10px;min-height:50px;min-width:0}
 .layer.active {border-color:#387663;background:#1c3532}
 .layer:not(.active):hover {background:#212632}
 .layer .choose {flex:1;min-width:0;justify-content:flex-start;gap:12px;text-align:left;height:100%}
-.layer .name {font-size:14px;font-weight:550;letter-spacing:.02em}
+.layer .choose>span:last-child {min-width:0;max-width:100%}
+.layer .name,.slot-head h3 {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.layer .name {display:block;font-size:14px;font-weight:550;letter-spacing:.02em}
 .layer.active .name {color:var(--mint)}
 .layer small {font:12px var(--mono);display:block;color:var(--muted);margin-top:4px}
 .layer.off .choose {opacity:.5}
@@ -103,8 +105,8 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
   background-size:22px 22px;
   display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden
 }
-.layer-thumb {width:54px;height:50px;border-radius:6px;border:1px solid #303745;background-size:14px 14px}
-.layer-thumb img {max-width:none}
+.layer-thumb {width:54px;height:50px;flex-shrink:0;border-radius:6px;border:1px solid #303745;background-size:14px 14px}
+.layer-thumb img {max-width:100%;max-height:100%;object-fit:contain}
 .inspector {padding:15px 20px 20px;border-top:1px solid var(--stroke)}
 .unit {font:11px var(--mono);color:var(--muted);margin-left:auto}
 .xy {display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:11px}
@@ -121,7 +123,6 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
 #deck {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;align-items:start}
 .slot-head {gap:7px;height:30px;margin-bottom:11px}
 .slot-head>svg {color:#a7b2c9;width:16px}
-.slot-head h3 {font-size:14px;white-space:nowrap}
 .reroll {margin-left:auto;padding:5px 7px;background:#1c202b;border:1px solid #313746;border-radius:6px}
 .reroll svg {color:#b8c5da}
 .reroll:hover {border-color:#427864;background:#1c322f}
@@ -148,7 +149,7 @@ dialog {width:min(580px,95vw);background:var(--panel);color:var(--text);padding:
 dialog::backdrop {background:#03050bc9}
 dialog .row {justify-content:space-between;gap:10px}
 dialog h2 {font-size:18px}
-.roll-meta {color:var(--muted);margin:5px 0 22px}
+.roll-meta {color:var(--muted);margin:5px 0 22px;overflow-wrap:anywhere}
 textarea {width:100%;height:238px;resize:vertical;border:1px solid #393f4e;background:var(--well);padding:12px 14px;border-radius:8px;margin-top:10px;font:14px/1.65 system-ui}
 #roll-msg {color:var(--muted);font-size:13px;margin:10px 0 24px}
 dialog .actions {justify-content:flex-end}
@@ -189,9 +190,9 @@ dialog .actions {justify-content:flex-end}
   .workspace {grid-template-columns:1fr}
   .layers {display:grid;grid-template-columns:1fr auto}
   .layer-head {grid-column:1/-1;height:42px}
-  #layer-list {grid-template-rows:auto;grid-template-columns:repeat(5,1fr)}
-  .layer {position:relative;min-width:0}
-  .layer .choose {flex-direction:column;gap:4px;text-align:center}
+  #layer-list {grid-template-rows:auto;grid-template-columns:repeat(5,minmax(0,1fr))}
+  .layer {position:relative}
+  .layer .choose {flex-direction:column;gap:4px;text-align:center;max-width:100%}
   .layer .name {font-size:12px}
   .layer-tools {flex-direction:column;position:absolute;right:0;top:0}
   .layer-tools button {width:24px;height:24px}
@@ -202,7 +203,6 @@ dialog .actions {justify-content:flex-end}
   #port {height:360px;min-height:0}
 }
 @media(max-width:700px) {
-  #fit {display:flex}
   .appbar>.wrap {height:60px;gap:8px}
   .brand {font-size:17px;gap:7px}
   .brand img {width:32px;height:32px}
@@ -221,9 +221,9 @@ dialog .actions {justify-content:flex-end}
   #port {height:clamp(180px,52vw,320px)}
   .layers {display:block}
   .layer-thumb {width:40px;height:40px}
-  .layer-tools {position:static;flex-direction:row}
+  .layer-tools {position:static;flex-direction:row;gap:2px}
   .layer {flex-direction:column;justify-content:space-around;padding:4px 0}
-  .layer .name {font-size:11px;white-space:nowrap}
+  .layer .name {font-size:11px}
   .inspector {display:flex;align-items:center;max-width:none;justify-content:space-between;border-top:1px solid var(--stroke)}
   .xy {grid-template-columns:1fr 1fr;max-width:65%;margin:0}
   .xy input {height:32px}

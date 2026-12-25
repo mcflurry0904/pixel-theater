@@ -13,9 +13,10 @@ from PIL import Image
 
 from studio.pixel_core.core import PALETTES, SCALE, load_palette
 
-from .planner import plan, planner_model
+from .planner import DEFAULT_GRID, plan, planner_model
 from .providers import PROVIDERS, ImageRequest
 from .service import PackError, required
+from .slots import layout_for
 
 STUDIO = Path(__file__).resolve().parents[1]
 
@@ -66,18 +67,16 @@ def pixel_core(directory, raw, slot, palette):
             "qa_path": qa_path.as_posix(), "qa": qa}
 
 
-def composite(directory, selected):
+def composite(directory, selected, layout):
     """Show both poses at the same scale, keeping all four sprites on one baseline."""
-    with Image.open(directory / selected["background"]["pixel_path"]) as image:
+    with Image.open(directory / selected[layout["background"]]["pixel_path"]) as image:
         scene = image.convert("RGBA")
-    # Keep a full 48 logical pixels between the poses on the 160px background.
-    layout = (("prop_1", 0.1), ("character_idle", 0.35),
-              ("character_reaction", 0.65), ("prop_2", 0.9))
-    for key, fraction in layout:
+    for key in layout["draw_order"][1:]:
         entry = selected[key]
+        point = layout["positions"][key]
         anchor = entry["qa"]["anchor"]
-        x = round(scene.width * fraction - anchor["x"])
-        y = round(scene.height * 0.88 - anchor["y"])
+        x = round(point["x"] - anchor["x"])
+        y = round(point["y"] - anchor["y"])
         with Image.open(directory / entry["pixel_path"]) as sprite:
             left, top = max(0, -x), max(0, -y)
             right, bottom = min(sprite.width, scene.width - x), min(sprite.height, scene.height - y)
@@ -88,14 +87,14 @@ def composite(directory, selected):
     preview.save(directory / "composite_preview8x.png")
 
 
-def generate_candidates(directory, spec, provider, palette, meta):
+def generate_candidates(directory, spec, provider, palette, meta, layout):
     selected = {}
     for slot in spec["slots"]:
         key = slot["id"]
         reference = None
         prompt = slot["prompt"]
-        if key == "character_reaction" and provider.supports_reference and "character_idle" in selected:
-            reference = directory / selected["character_idle"]["raw_path"]
+        if key == layout["reaction"] and provider.supports_reference and layout["idle"] in selected:
+            reference = directory / selected[layout["idle"]]["raw_path"]
             prompt = "Preserve the reference character's exact identity and outfit. Change the pose. " + prompt
         for index in range(1, spec["candidates"] + 1):
             name = f"{key}_{index:02d}"
@@ -147,13 +146,15 @@ def run(args, client, runs=STUDIO / "runs"):
             write_json(directory / "palette.json", colors)
             palette = str(directory / "palette.json")
         planning = monotonic()
-        spec = plan(client, args.prompt, args.perspective, Path(palette).name, colors, args.candidates)
+        spec = plan(client, args.prompt, args.perspective, Path(palette).name, colors,
+                    args.candidates, getattr(args, "grid_preset", DEFAULT_GRID))
         meta["planning_seconds"] = elapsed(planning)
         write_json(directory / "pack-spec.json", spec)
         (directory / "raw").mkdir()
         (directory / "candidates").mkdir()
-        selected = generate_candidates(directory, spec, provider, palette, meta)
-        composite(directory, selected)
+        layout = layout_for(spec)
+        selected = generate_candidates(directory, spec, provider, palette, meta, layout)
+        composite(directory, selected, layout)
         meta["selected"] = {k: v["pixel_path"] for k, v in selected.items()}
         meta["composite_path"] = "composite_preview8x.png"
         meta["status"] = "completed"

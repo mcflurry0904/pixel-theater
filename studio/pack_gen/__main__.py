@@ -3,7 +3,7 @@ import argparse
 import httpx
 
 from .pipeline import run
-from .planner import VIEWS
+from .planner import DEFAULT_GRID, GRID_PRESETS, VIEWS
 from .providers import PROVIDERS
 from .service import PackError
 
@@ -17,6 +17,8 @@ def arguments():
                         help="每槽候选数，范围 1 到 8（默认 2）")
     parser.add_argument("--palette", default="endesga32", help="pixel_core 色板名或 JSON 路径")
     parser.add_argument("--perspective", choices=VIEWS, default="side_view")
+    parser.add_argument("--grid-preset", choices=GRID_PRESETS, default=DEFAULT_GRID,
+                        help="逻辑网格档位，crisp（默认）或 retro")
     parser.add_argument("--seed", type=int, default=42, help="支持种子时的起始值")
     parser.add_argument("--timeout", type=int, default=180, help="单次 HTTP 读写超时秒数")
     args = parser.parse_args()
