@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#0e1018">
+  <title>套图抽卡台 · 像素剧场</title>
+  <link rel="icon" href="/static/mark.svg">
+  <link rel="stylesheet" href="/static/style.css">
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+<header class="appbar">
+  <div class="wrap row">
+    <div class="brand"><img src="/static/mark.svg" alt="" width="40" height="40">像素剧场</div>
+    <span class="product">套图抽卡台</span>
+    <div class="history-wrap">
+      <button id="history" title="历史批次" aria-haspopup="true" aria-expanded="false" aria-controls="run-list">
+        <i data-icon="history"></i><span>历史批次</span><i data-icon="down"></i>
+      </button>
+      <section id="run-list" class="popover" hidden>
+        <div class="row pop-head">历史批次<button class="icon" title="刷新批次" id="refresh"><i data-icon="refresh"></i></button></div>
+        <div id="records"></div>
+      </section>
+    </div>
+    <button id="export" class="primary" disabled><i data-icon="download"></i><span>导出定稿套图</span></button>
+  </div>
+</header>
+<div class="wrap empty" id="empty" role="status">正在读取本地批次…</div>
+<main class="wrap" hidden>
+  <div class="workspace">
+    <section id="stage" class="panel" aria-label="实时叠景预览">
+      <div class="stage-head row">
+        <div class="live"><b></b>LIVE</div>
+        <h1 id="concept"></h1>
+        <div class="row tools">
+          <div class="zoom row" aria-label="画布缩放">
+            <button id="fit" title="以整数倍显示完整画面">适应</button>
+            <button data-zoom="4">4×</button><button data-zoom="6">6×</button><button data-zoom="8">8×</button>
+          </div>
+          <button class="icon" title="显示像素网格" aria-pressed="false" id="grid"><i data-icon="grid"></i></button>
+          <button class="icon" title="展开舞台" id="expand"><i data-icon="expand"></i></button>
+        </div>
+      </div>
+      <div id="port">
+        <canvas id="scene" tabindex="0" aria-label="叠景画布，可拖动前景或使用方向键微调当前图层"></canvas>
+      </div>
+      <div class="stage-foot row">
+        <span class="row"><i data-icon="frame"></i><span id="size"></span></span>
+        <span class="row"><i data-icon="view"></i><span id="view"></span></span>
+        <button id="palette" aria-expanded="false" aria-controls="swatch-list" title="查看调色板"><span id="strip"></span><span id="palette-name"></span><i data-icon="up"></i></button>
+        <div id="swatch-list" class="popover" hidden></div>
+        <span class="hint row"><i data-icon="move"></i>拖动精灵或按方向键微调</span>
+      </div>
+    </section>
+    <aside class="panel layers">
+      <div class="row layer-head">
+        <h2><i data-icon="layers"></i>场景图层</h2>
+        <button class="text-btn" id="reset" title="重置所有精灵的位置"><i data-icon="reset"></i>重置位置</button>
+      </div>
+      <div id="layer-list"></div>
+      <div class="inspector">
+        <div class="row"><h3>锚点位置</h3><span class="unit">PX</span></div>
+        <div class="xy">
+          <label><span>X</span><input type="number" id="x" step="1" aria-label="锚点 X 坐标"></label>
+          <label><span>Y</span><input type="number" id="y" step="1" aria-label="锚点 Y 坐标"></label>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <section class="pool">
+    <div class="row pool-head">
+      <h2><i data-icon="cards"></i>候选卡池</h2>
+      <span id="count"></span>
+      <span class="pool-status row"><i data-icon="checkCircle"></i><span id="summary"></span></span>
+    </div>
+    <div id="deck"></div>
+  </section>
+</main>
+<dialog id="roll">
+  <form id="roll-form">
+    <div class="row"><h2><i data-icon="dice"></i><span id="roll-title"></span></h2>
+    <button type="button" id="close" class="icon" title="关闭"><i data-icon="close"></i></button></div>
+    <div class="roll-meta" id="roll-meta"></div>
+    <div class="row"><label for="prompt">生图提示词</label>
+    <button type="button" class="text-btn" id="restore"><i data-icon="reset"></i>恢复原词</button></div>
+    <textarea id="prompt" required maxlength="8192" spellcheck="false"></textarea>
+    <div id="roll-msg" role="status">使用原通道生成 1 张新候选，保留现有选卡。将消耗生图额度。</div>
+    <div class="row actions">
+      <button type="button" class="button" id="cancel">取消</button>
+      <button id="confirm" class="primary"><i data-icon="dice"></i><span>重抽 1 张</span></button>
+    </div>
+  </form>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>

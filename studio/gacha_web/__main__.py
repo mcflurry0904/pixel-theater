@@ -1,0 +1,17 @@
+import argparse
+
+import uvicorn
+
+from .app import create_app
+
+
+def main():
+    parser = argparse.ArgumentParser(prog="python3 -m studio.gacha_web", description="像素剧场 · 套图抽卡台")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8765)
+    args = parser.parse_args()
+    uvicorn.run(create_app(), host=args.host, port=args.port)
+
+
+if __name__ == "__main__":
+    main()
