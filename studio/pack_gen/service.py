@@ -1,7 +1,6 @@
 """Shared HTTP boundary. Neither tokens nor response bodies go into run logs."""
 
 import os
-import re
 
 import httpx
 
@@ -44,11 +43,4 @@ def post(client, service, url, token, body):
         reason += "，请确认 VOLCENGINE_API_KEY 已开通指定方舟生图模型的调用权限"
     if service == "hf" and code in (401, 403):
         reason += "，请确认 HF_TOKEN_FOR_CODEX 具有 Inference Providers 权限"
-    # Ark error codes help distinguish an inactive model from a malformed prompt.
-    try:
-        detail = response.json()["error"]["code"]
-        if isinstance(detail, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,100}", detail):
-            reason += f" ({detail})"
-    except (ValueError, KeyError, TypeError):
-        pass
     raise PackError(f"{service} HTTP {code}，{reason}")

@@ -19,7 +19,7 @@ import os
 import secrets
 from threading import Lock
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 BASE = "stabilityai/stable-diffusion-xl-base-1.0"
 LORA = "nerijs/pixel-art-xl"
@@ -59,10 +59,21 @@ def create_app(render, token):
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
     gpu_lock = Lock()
 
+    @app.middleware("http")
+    async def authenticate(request: Request, call_next):
+        auth = request.headers.get("authorization", "").encode()
+        if not secrets.compare_digest(auth, f"Bearer {token}".encode()):
+            return Response(status_code=401)
+        data = bytearray()
+        async for chunk in request.stream():
+            if len(data) + len(chunk) > 33 * 1024**2:
+                return Response(status_code=413)
+            data.extend(chunk)
+        request._body = bytes(data)
+        return await call_next(request)
+
     @app.post("/generate")
-    def generate(request: Request, body: dict):
-        if not secrets.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
-            raise HTTPException(401, "Invalid webhook token")
+    def generate(body: dict):
         try:
             prompt, seed = body["prompt"], body["seed"]
             width, height = body["width"], body["height"]
@@ -70,15 +81,20 @@ def create_app(render, token):
                 raise ValueError
             if type(seed) is not int or not 0 <= seed < 2 ** 31:
                 raise ValueError
-            if (width, height) not in ((1024, 576), (768, 768)):
+            if (any(type(n) is not int or not 128 <= n <= 1536 or n % 8 for n in (width, height))
+                    or max(width, height) > 4 * min(width, height) or width * height > 1024 ** 2):
                 raise ValueError
             reference = None
             if "reference_b64" in body:
                 data = base64.b64decode(body["reference_b64"], validate=True)
                 with Image.open(io.BytesIO(data), formats=["PNG", "JPEG"]) as image:
-                    if image.size != (width, height):
+                    if image.width * image.height > 16_777_216:
                         raise ValueError
-                    reference = image.convert("RGB")
+                    rgba = image.convert("RGBA")
+                    plate = Image.new("RGB", image.size, "white")
+                    plate.paste(rgba, mask=rgba.getchannel("A"))
+                    reference = ImageOps.pad(plate, (width, height), color="white",
+                                             method=Image.Resampling.NEAREST)
         except (TypeError, KeyError, ValueError, OSError, Image.DecompressionBombError):
             raise HTTPException(422, "Invalid generation parameters") from None
         # FastAPI runs this handler on worker threads sharing one GPU pipeline.

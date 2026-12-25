@@ -4,6 +4,7 @@ import json
 import re
 from pathlib import Path
 
+from studio.style_pack import palette_id
 from studio.pack_gen.service import PackError
 from studio.pack_gen.slots import layout_for, normalize_slots
 
@@ -12,7 +13,7 @@ SAFE_NAME = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
 
 def run_directory(runs: Path, run_id: str) -> Path:
     path = runs / run_id
-    if not SAFE_NAME.fullmatch(run_id) or path.is_symlink() or not path.is_dir():
+    if runs.is_symlink() or not SAFE_NAME.fullmatch(run_id) or path.is_symlink() or not path.is_dir():
         raise FileNotFoundError
     return path
 
@@ -40,12 +41,18 @@ def read_json(file):
 
 
 def load_run(directory: Path) -> tuple[dict, dict]:
+    if any(p.is_symlink() for p in (directory, *directory.parents)):
+        raise PackError("批次目录不支持符号链接")
     spec = read_json(directory / "pack-spec.json")
     meta = read_json(directory / "run-meta.json")
     if not isinstance(meta.get("candidates"), list):
         raise PackError("批次缺少候选记录")
     spec["slots"] = normalize_slots(spec.get("slots"))
     spec["layout"] = layout_for(spec)
+    identity = palette_id(spec["palette"], spec["palette_colors"])
+    if spec.get("palette_id", identity) != identity:
+        raise PackError("批次色板指纹与颜色快照不符")
+    spec["palette_id"] = identity
     return spec, meta
 
 
@@ -99,7 +106,7 @@ def with_qa(directory, entry):
     if not isinstance(qa.get("passed"), bool) or not qa.get("logical_size"):
         raise PackError("质检报告不完整")
     url = f"/api/runs/{directory.name}/images/{entry['slot']}/{entry['index']}"
-    return {**entry, "qa": qa, "image_url": url}
+    return {"source_type": "generated", **entry, "qa": qa, "image_url": url}
 
 
 def detail(directory):
@@ -110,4 +117,6 @@ def detail(directory):
             visible.append(with_qa(directory, entry))
         except (PackError, OSError, ValueError, KeyError):
             visible.append({**entry, "qa": None, "image_url": None})
+    if "grid_preset" not in spec and spec["layout"]["size"] == [240, 135]:
+        spec["grid_preset"] = "crisp"
     return {"spec": spec, "meta": {**meta, "run_id": directory.name, "candidates": visible}}

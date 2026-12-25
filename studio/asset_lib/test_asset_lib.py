@@ -9,7 +9,7 @@ import sqlite3
 import sys
 import tempfile
 import unittest
-from contextlib import closing, redirect_stderr
+from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
@@ -20,8 +20,9 @@ from PIL import Image
 
 from studio import asset_lib as lib
 from studio.pixel_core.core import inspect_output, load_palette
+from studio.style_pack import KINDS, palette_id
 
-from . import LibraryError, database, storage
+from . import LibraryError, ValidationError, database, storage
 from .__main__ import main
 from .embeddings import get_provider, validate_vectors
 
@@ -79,6 +80,108 @@ class PackTests(unittest.TestCase):
         del self.slot["description"]
         self.assertIn("old generation prompt", lib.semantic_text(self.manifest, "prop_soda_can", self.slot))
 
+    def test_version_two_all_kinds_custom_sizes_and_states(self):
+        self.manifest["order_version"] = 2
+        self.manifest["slots"] = {
+            kind: dict(self.slot, kind=kind, path=f"assets/{kind}.pixel.png")
+            for kind in KINDS
+        }
+        self.manifest["slots"]["character"].update(group="fox", state="jump_left")
+        self.manifest["slots"]["vfx"].update(group="spark", frame=1, frame_count=3)
+        manifest, assets = lib.read_pack(self.write())
+        self.assertEqual(manifest["palette_id"], "endesga32")
+        self.assertEqual({a["kind"] for a in assets}, set(KINDS))
+        self.assertEqual(next(a["state"] for a in assets if a["kind"] == "character"), "jump_left")
+        self.assertEqual(manifest["slots"]["vfx"]["frame_count"], 3)
+        self.manifest["slots"]["vfx"]["kind"] = "bad"
+        with self.assertRaises(ValidationError):
+            lib.read_pack(self.write())
+
+    def test_large_pack_validates_all_embedding_batches_before_upload(self):
+        self.manifest["slots"] = {
+            f"frame_{i}": dict(self.slot, kind="vfx", path=f"assets/frame_{i}.pixel.png")
+            for i in range(130)
+        }
+        provider = Mock(model_id="m", dimensions=2)
+        provider.embed.side_effect = lambda texts: [[1, 2]] * len(texts)
+        with patch.object(lib, "get_provider", return_value=provider), \
+             patch.object(database, "existing", return_value=None), \
+             patch.object(database, "save", return_value=("new_pack", True)) as save, \
+             patch.object(storage, "upload", return_value=1) as upload:
+            self.assertEqual(lib.commit(self.write())["assets"], 130)
+            self.assertEqual([len(c.args[0]) for c in provider.embed.call_args_list], [16] * 8 + [2])
+            provider.embed.side_effect = [[[1, 2]] * 16, [[0, 0]] * 16]
+            with self.assertRaisesRegex(LibraryError, "Embedding"):
+                lib.commit(self.path)
+            upload.assert_called_once()
+            save.assert_called_once()
+
+    def test_custom_palette_is_verified_by_content_and_legacy_digest_stays_stable(self):
+        self.manifest.update(palette="palette.json", palette_colors=["#D77643", "#ffffff"])
+        manifest, assets = lib.read_pack(self.write())
+        identity = manifest["palette_id"]
+        self.assertRegex(identity, "^custom_[0-9a-f]{8}$")
+        original = {
+            "manifest": {k: v for k, v in self.manifest.items() if k != "pack_id"},
+            "files": {"prop_soda_can": hashlib.sha256(self.png).hexdigest()},
+            "embedding_model": "model",
+        }
+        legacy_digest = hashlib.sha256(json.dumps(original, sort_keys=True, separators=(",", ":")).encode())
+        self.assertEqual(legacy_digest.hexdigest(), lib._fingerprint(manifest, assets, "model"))
+        self.manifest.update(palette="another_name", palette_colors=["ffffff", "d77643", "FFFFFF"])
+        self.assertEqual(lib.read_pack(self.write())[0]["palette_id"], identity)
+        self.manifest.update(palette="palette.json", palette_colors=["#d77643", "#000000"])
+        self.assertNotEqual(lib.read_pack(self.write())[0]["palette_id"], identity)
+        self.manifest["palette_id"] = identity
+        with self.assertRaisesRegex(ValidationError, "palette_id"):
+            lib.read_pack(self.write())
+
+    def test_rejects_zip_symlinks(self):
+        link = self.path.with_name("redirect.zip")
+        link.symlink_to(self.write())
+        with self.assertRaises(ValidationError):
+            lib.read_pack(link)
+
+    def test_read_asset_verifies_key_and_payload_and_sanitizes_storage_errors(self):
+        digest = hashlib.sha256(self.png).hexdigest()
+        key = f"sha256/{digest[:2]}/{digest}.pixel.png"
+        record = {"asset_id": 1, "s3_key": key, "sha256": digest}
+        with patch.object(database, "asset", return_value=record) as lookup, \
+             patch.object(storage, "_client") as client:
+            for asset_id in [0, -1, 2**63, True, "1"]:
+                with self.assertRaises(ValidationError):
+                    lib.read_asset(asset_id)
+            lookup.assert_not_called()
+            get = client.return_value.get_object
+            body = io.BytesIO(self.png)
+            get.return_value = {"Body": body}
+            self.assertEqual(lib.read_asset(1), (record, self.png))
+            get.assert_called_once_with(Bucket="test", Key=key)
+            self.assertTrue(body.closed)
+            get.return_value = {"Body": io.BytesIO(b"corrupt")}
+            with self.assertRaisesRegex(LibraryError, "SHA-256"):
+                lib.read_asset(1)
+            get.side_effect = S3Failure(403)
+            with self.assertRaisesRegex(LibraryError, "S3") as caught:
+                lib.read_asset(1)
+            self.assertNotIn(SECRET, str(caught.exception))
+            record["s3_key"] = "../unsafe"
+            with self.assertRaisesRegex(LibraryError, "SHA-256"):
+                lib.read_asset(1)
+            self.assertEqual(get.call_count, 3)
+
+    def test_read_cli_refuses_existing_file(self):
+        output = self.path.with_suffix(".pixel.png")
+        args = ["read", "1", str(output)]
+        with patch("studio.asset_lib.__main__.read_asset", return_value=({}, self.png)), \
+             redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+            main(args)
+            self.assertEqual(output.read_bytes(), self.png)
+            output.write_bytes(b"keep")
+            with self.assertRaises(SystemExit):
+                main(args)
+            self.assertEqual(output.read_bytes(), b"keep")
+
     def test_legacy_zip_infers_grid_but_rejects_mislabeled_background(self):
         self.image = Image.new("RGBA", (160, 90), (215, 118, 67, 255))
         self.png = png_bytes(self.image)
@@ -111,6 +214,17 @@ class PackTests(unittest.TestCase):
         with patch.object(lib, "get_provider") as provider, self.assertRaisesRegex(LibraryError, "QA"):
             lib.commit(self.write())
         provider.assert_not_called()
+
+    def test_rejects_mismatching_manifest_digest(self):
+        self.slot["sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValidationError, "SHA-256"):
+            lib.read_pack(self.write())
+
+    def test_rejects_forged_tile_result(self):
+        self.slot["kind"] = "tile"
+        self.slot["qa"]["tile"] = {"seamless": False}
+        with self.assertRaisesRegex(ValidationError, "QA"):
+            lib.read_pack(self.write())
 
     def test_png_is_independently_checked(self):
         for image in (Image.new("RGBA", (4, 7)), Image.new("RGBA", (5, 7), (0, 0, 0, 255)),
@@ -256,6 +370,20 @@ class LibraryTests(unittest.TestCase):
         with self.assertRaisesRegex(LibraryError, "维度"):
             database._check_dimensions(conn, 2)
 
+    def test_migration_uses_old_snapshot_and_rejects_corruption(self):
+        conn, cursor = Mock(), Mock()
+        conn.cursor.return_value = nullcontext(cursor)
+        rows = [{"pack_id": "a", "palette": "palette.json", "colors": ["#ffffff"]},
+                {"pack_id": "b", "palette": "palette.json", "colors": ["#000000"]}]
+        conn.execute.return_value.fetchmany.side_effect = [rows, [], [], [dict(rows[0], colors=None)]]
+        database._backfill_palettes(conn)
+        database._backfill_palettes(conn)
+        with self.assertRaisesRegex(LibraryError, "迁移"):
+            database._backfill_palettes(conn)
+        cursor.executemany.assert_called_once()
+        self.assertEqual(cursor.executemany.call_args.args[1],
+                         [(palette_id(r["palette"], r["colors"]), r["pack_id"]) for r in rows])
+
     def test_style_and_model_filters_exclude_cross_pack_hits_before_ranking(self):
         # Execute the production WHERE expression locally, changing only parameter syntax.
         expression = re.sub(r"%\((\w+)\)s", r":\1", database.STYLE_FILTER)
@@ -263,7 +391,7 @@ class LibraryTests(unittest.TestCase):
         self.assertIn("AS MATERIALIZED", database.SEARCH_SQL)
         self.assertIn("embedding <=>", database.SEARCH_SQL)
         with closing(sqlite3.connect(":memory:")) as db:
-            db.execute("CREATE TABLE assets(palette, perspective, grid_preset, kind, embedding_model)")
+            db.execute("CREATE TABLE assets(palette_id, perspective, grid_preset, kind, embedding_model)")
             db.executemany("INSERT INTO assets VALUES(?,?,?,?,?)", [
                 ("endesga32", "side_view", "crisp", "prop", "m"),
                 ("endesga32", "side_view", "crisp", "background", "m"),
@@ -271,22 +399,32 @@ class LibraryTests(unittest.TestCase):
                 ("endesga32", "side_view", "retro", "prop", "m"),
                 ("endesga32", "top_down", "crisp", "prop", "m"),
                 ("endesga32", "side_view", "crisp", "prop", "other"),
+                ("custom_00000001", "side_view", "crisp", "tile", "m"),
+                ("custom_00000002", "side_view", "crisp", "tile", "m"),
             ])
             for kind, ids in (("prop", [1]), (None, [1, 2])):
                 rows = db.execute("SELECT rowid FROM assets WHERE " + expression,
                                   dict(FILTERS, model="m", kind=kind))
                 self.assertEqual([row[0] for row in rows], ids)
+            rows = db.execute("SELECT rowid FROM assets WHERE " + expression,
+                              dict(FILTERS, model="m", palette="custom_00000002", kind="tile"))
+            self.assertEqual(rows.fetchall(), [(8,)])
 
     def test_query_validation_and_top_k(self):
         with patch.object(lib, "get_provider") as provider, patch.object(database, "nearest") as find:
             for k in (0, 101, True):
-                with self.assertRaises(LibraryError):
+                with self.assertRaises(ValidationError):
                     lib.search("汽水", **FILTERS, top_k=k)
+            for palette in ("palette.json", "custom_", "custom_DEADBEEF", "../endesga32", None):
+                with self.assertRaises(ValidationError):
+                    lib.search("汽水", **dict(FILTERS, palette=palette))
             provider.assert_not_called()
             provider.return_value = Mock(dimensions=2, model_id="m")
             provider.return_value.embed.return_value = [[1, 2]]
             lib.search("汽水", **FILTERS, kind="prop", top_k=3)
             find.assert_called_once_with([1, 2], "m", **FILTERS, kind="prop", top_k=3)
+            lib.search("砖", **dict(FILTERS, palette="custom_1234abcd"), kind="tile")
+            self.assertEqual(find.call_args.kwargs["palette"], "custom_1234abcd")
 
 
 if __name__ == "__main__":

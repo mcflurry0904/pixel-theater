@@ -207,11 +207,22 @@ class QualityTests(unittest.TestCase):
             with self.subTest(name=name), Image.open(directory / f"{name}.pixel.png") as image, \
                     Image.open(directory / f"{name}.preview8x.png") as enlarged:
                 self.assertEqual(image.size, size)
+                source = directory / (name + (".jpg" if name == "lighthouse" else ".png"))
+                with Image.open(source) as raw:
+                    grid = (40, 40) if name == "fox" else size
+                    actual = normalize(raw, grid, load_palette(spec), remove_bg=name == "fox", trim=name == "fox")
+                self.assertEqual(actual.tobytes(), image.tobytes())
                 self.assertEqual(enlarged.tobytes(), preview(image).tobytes())
                 report = inspect_output(image, enlarged, load_palette(spec))
                 self.assertTrue(report["passed"])
                 self.assertEqual(dict(report, palette=spec),
                                  json.loads((directory / f"{name}.qa.json").read_text()))
+
+
+def load_tests(loader, tests, pattern):
+    from . import craft_tests
+    tests.addTests(loader.loadTestsFromModule(craft_tests))
+    return tests
 
 
 if __name__ == "__main__":

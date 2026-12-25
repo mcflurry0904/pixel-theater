@@ -1,0 +1,216 @@
+/* Workbench actions and preview controls */
+#new-order {margin-left:auto}
+#export {border-radius:7px 0 0 7px}
+#export-toggle {border-radius:0 7px 7px 0;border-left:0;padding:0 6px}
+#exports {top:48px;right:0;padding:6px;width:218px}
+#atlas {gap:12px;text-align:left;width:100%;padding:9px;font-weight:600}
+#atlas:hover {background:#2b364a}
+#atlas small {display:block;font-weight:400;color:var(--muted)}
+select,.work-dialog input:not([type=checkbox]),#fps,#filter {
+  padding:0 10px;border-radius:6px;border:1px solid #353e50;background:var(--well);
+  color:var(--text);font:14px system-ui;height:36px;min-width:0
+}
+select {cursor:pointer}
+select:focus-visible {outline:2px solid var(--mint);outline-offset:2px}
+input:disabled,select:disabled {opacity:.45}
+input::placeholder {color:#838fa8}
+input,progress {accent-color:var(--mint)}
+#mode {font-size:13px;height:32px}
+#filmstrip {padding:7px 14px;border-bottom:1px solid var(--stroke);gap:8px}
+#filmstrip label,#counter {font:12px var(--mono);color:#b7c2d3;gap:6px;white-space:nowrap}
+#frame {flex:1;min-width:32px;height:5px;cursor:pointer}
+#fps {width:55px;height:30px;padding:0 5px;font:13px var(--mono)}
+#focus-slot {color:var(--mint);font-weight:550;overflow-wrap:anywhere}
+.layer .choose {overflow:hidden}
+#filter {width:178px;height:32px;font-size:13px}
+#deck>section {min-width:0}
+#deck.wide-pool {grid-template-columns:repeat(auto-fit,minmax(min(400px,100%),1fr))}
+.cards {display:grid;gap:14px}
+.wide-pool .cards {grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr))}
+.slot-head {gap:5px}
+.upload {margin-left:auto}
+.upload svg {width:17px;height:17px}
+.dropzone {
+  width:100%;height:165px;flex-direction:column;border:1px dashed #41506b;
+  background:var(--well);color:#bbc9d9;font-size:13px
+}
+.dropzone:hover,.dropping {background:#1b3432;color:var(--mint);border-color:var(--mint)}
+.dropping {outline:2px dashed var(--mint);outline-offset:2px;border-radius:8px}
+.dropzone small {color:var(--muted)}
+.dropzone svg {width:24px;height:24px;margin-bottom:6px}
+.card-wrap {position:relative;min-width:0}
+.edit {
+  position:absolute;right:9px;top:116px;font-size:12px;gap:5px;
+  color:#d2d8e5;padding:4px 8px;background:#0b101be6;border-color:#ffffff30
+}
+.edit svg {width:14px;height:14px}
+.edit:hover {border-color:var(--mint);color:var(--mint)}
+.art img {max-width:100%;max-height:100%;object-fit:contain}
+
+/* Shared scrollable dialogs. Keep submit controls and any errors visible. */
+body:has(dialog[open]) {overflow:hidden}
+.work-dialog {
+  --space:22px;
+  width:min(850px,95vw);padding:0;max-height:94dvh;overflow:hidden
+}
+.work-dialog[open],#order-body {display:flex;flex-direction:column;min-height:0}
+.dialog-head,.dialog-foot {padding:14px var(--space);background:#1c212d}
+.dialog-head {border-bottom:1px solid var(--stroke)}
+.dialog-foot {border-top:1px solid var(--stroke)}
+.dialog-content {padding:16px var(--space);overflow:auto;min-height:0;overscroll-behavior:contain}
+.work-dialog .button,.work-dialog .primary {font-size:13px;height:36px}
+.work-dialog label:not(.check) {font-size:12px;display:grid;gap:5px;color:#9eacc1;min-width:0}
+.work-dialog input:not([type=checkbox]),.work-dialog label select {width:100%}
+.work-dialog .muted,.work-dialog small {font-size:12px;color:#9eacc1}
+.work-dialog p {margin:9px 0}
+.work-dialog .sub-head {margin:4px 0 14px}
+.work-dialog h3 {overflow-wrap:anywhere}
+.notice {background:#222933;padding:10px var(--space);font-size:13px;color:var(--mint);overflow:auto;overflow-wrap:anywhere;max-height:16vh}
+.notice.error {background:#39252b}
+#toast {overflow-wrap:anywhere}
+
+/* Orders */
+.tabs.row {padding:3px;background:var(--well);border-radius:8px;gap:2px}
+.tabs button {font-size:13px;color:#adb7c6;padding:5px 12px}
+.tabs button[aria-pressed=true] {color:var(--mint);background:#234038}
+#order-prompt {height:42px;font-size:15px}
+#plan {height:42px;color:var(--mint)}
+.style-pack,.production,.order-top,.order-bottom,.library-filters {
+  display:grid;align-items:end;gap:11px;grid-template-columns:repeat(4,minmax(0,1fr))
+}
+.style-pack {border-bottom:1px solid var(--stroke);padding:8px 0 18px;margin-bottom:14px}
+.wide {grid-column:span 2}
+.check.row {justify-content:flex-start;height:36px;color:#bdc7d8;font-size:13px}
+.check input {height:16px;width:16px}
+#order-slots {display:grid;gap:10px}
+.order-slot {padding:10px 12px 12px;border:1px solid #343e50;background:#1d232f;border-radius:9px}
+.order-top {grid-template-columns:98px 1fr 1.35fr 74px 74px 64px}
+.order-bottom {display:flex;margin-top:8px}
+.order-bottom label {flex:1}
+.order-bottom label:first-child {flex:3}
+#order-json {margin:0 0 10px;min-height:35vh;font:13px/1.6 var(--mono);white-space:pre}
+.production {margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(124px,1fr))}
+#order-count {margin-left:7px}
+#progress {width:100%;margin:12px 0}
+#progress-list {margin:0 0 22px}
+#progress-list .row {border-bottom:1px solid var(--stroke);padding:8px 0}
+#progress-list strong {font:13px var(--mono);overflow-wrap:anywhere}
+#progress-list small {white-space:nowrap}
+
+/* Micro editor. Grid and alpha checkerboard are CSS overlays only. */
+#editor {width:min(780px,95vw)}
+.edit-tools.row {gap:8px;justify-content:flex-start;flex-wrap:wrap}
+.edit-tools button {background:var(--well);border-color:#394359}
+.edit-tools button[aria-pressed=true] {border-color:#437768}
+#edit-zoom {margin-left:auto;height:32px}
+#edit-view {
+  height:clamp(200px,42dvh,512px);overflow:auto;display:flex;overscroll-behavior:contain;
+  background:#090c12;border-radius:7px;margin-top:12px;border:1px solid #30394c
+}
+#edit-gridbox {
+  position:relative;margin:auto;flex:none;
+  background:conic-gradient(#414755 25%,#333844 0 50%,#414755 0 75%,#333844 0) 0 0/24px 24px
+}
+#edit-canvas {touch-action:none}
+#edit-gridbox.gridded::after {
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background-image:linear-gradient(#0004 1px,transparent 1px),linear-gradient(90deg,#0004 1px,transparent 1px);
+  background-size:var(--step) var(--step)
+}
+.color-info {margin:12px 0;color:#c0ccde;font:13px var(--mono);white-space:pre}
+#edit-color {display:flex;align-items:center;gap:7px}
+#edit-color::before {content:"";background:var(--current);width:18px;height:18px;border:1px solid #fff4;border-radius:4px}
+#edit-colors {display:flex;flex-wrap:wrap;gap:6px;padding:4px}
+#edit-colors button {width:28px;height:28px;border-radius:4px;border-color:#ffffff26}
+#edit-colors button[aria-pressed=true],#edit-colors button:hover {outline:2px solid white;outline-offset:1px}
+
+/* Library drawer */
+#library {width:min(530px,100vw);margin:0 0 0 auto;max-width:100%;height:100dvh;max-height:100dvh;border-radius:12px 0 0 12px}
+#library-form {display:grid;gap:12px}
+.library-filters {grid-template-columns:repeat(2,minmax(0,1fr))}
+#library-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(197px,100%),1fr));gap:12px}
+.library-card {border:1px solid #31384a;border-radius:8px;overflow:hidden;background:var(--well)}
+.library-card strong,.library-card small {display:block;margin:7px 11px;overflow-wrap:anywhere}
+.library-card .row {margin:12px}
+.library-card a {display:inline-flex;gap:5px;color:#b4c5d8;font-size:12px;text-decoration:none}
+.library-card .button {height:30px;padding:0 10px;font-size:12px}
+
+@media (min-width:761px) {
+  .style-pack {grid-template-columns:repeat(12,minmax(0,1fr))}
+  .style-pack label {grid-column:span 2}
+  .style-pack label:nth-child(-n+3) {grid-column:span 3}
+  .style-pack label.wide {grid-column:span 6}
+  .style-pack label.check {grid-column:span 2}
+}
+@media (max-width:1279px) {
+  .edit {top:96px}
+  #stage:has([data-mode=tile]) .hint {display:flex}
+  #deck {grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr))}
+}
+@media (max-width:930px) {
+  .product,#library-open span {display:none}
+  #library-open {padding:0 10px}
+  .layer-tools {background:#181c2699;border-radius:7px}
+}
+@media (max-width:760px) {
+  .appbar>.wrap {gap:6px}
+  #export span,#history span,#history svg:last-child {display:none}
+  #history,#export,#library-open,#new-order {padding:0 9px}
+  .appbar button:not(#records button) {height:34px}
+  #run-list {position:fixed;right:4vw;top:56px;width:min(360px,92vw)}
+  .tools {gap:3px}
+  #mode {padding:0 5px}
+  .zoom button {min-width:32px}
+  .style-pack {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .order-top {grid-template-columns:1fr 1fr 1fr}
+  .order-bottom {flex-wrap:wrap}
+  .order-bottom label:first-child {flex-basis:100%}
+  .production {grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
+  .work-dialog {--space:14px}
+  .work-dialog .primary,.work-dialog .button {padding:0 10px}
+}
+@media (max-width:700px) {
+  #controls {display:flex;align-items:center;justify-content:space-between;width:100%}
+  #deck {grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
+  #deck.wide-pool {grid-template-columns:1fr}
+  .wide-pool .cards {grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
+  .edit {top:91px}
+  .slot-head {gap:2px}
+  .layer {flex-basis:86px}
+  #filmstrip {gap:3px;padding:6px}
+  #fps {width:44px}
+  #counter {font-size:11px}
+  #filter {width:120px}
+  .pool-status {font-size:12px}
+  #palette-name {max-width:103px;overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:520px) {
+  .brand {font-size:0;gap:0}
+  .work-dialog {--space:11px}
+  .work-dialog .sub-head {gap:4px}
+  .work-dialog .dialog-head {padding-top:7px;padding-bottom:7px}
+  .dialog-content,.dialog-foot {padding-top:10px;padding-bottom:10px}
+  .order-slot {padding:8px}
+  .tabs button {padding:4px 8px;font-size:12px}
+  .edit-tools.row {gap:3px}
+  #edit-zoom {padding:0 4px;font-size:12px}
+  .zoom button {min-width:28px}
+  .stage-head {padding:8px}
+  .stage-foot {gap:4px;padding:0 8px}
+  .stage-foot>span:nth-child(2) {display:none}
+  .tools .icon {width:26px}
+  #stage:has([data-mode=tile]) .stage-foot {flex-wrap:wrap;height:auto;min-height:44px;padding-block:8px}
+  #mode {width:58px;font-size:12px}
+}
+@media (max-width:375px) {
+  .zoom button {min-width:23px}
+  #fit {min-width:43px;white-space:nowrap;font-size:10px}
+  .tools .icon {width:23px}
+  #filmstrip .icon {width:22px}
+  #new-order {padding:0 6px}
+  #history,#export,#library-open {padding:0 6px}
+}
+@media (max-height:590px) {
+  .work-dialog {overflow:auto}
+  #order-body,.dialog-content {flex:none;overflow:visible}
+}

@@ -1,72 +1,173 @@
-"""Build a portable, self-contained ZIP from a specific browser selection."""
+"""Immutable selection snapshots, portable packs and engine sprite atlases."""
 
+import hashlib
 import json
+import os
 import tempfile
 from pathlib import Path
-from uuid import uuid4
-from zipfile import ZIP_DEFLATED, ZipFile
+from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from PIL import Image
 
+from studio.pack_gen.media import rgb_palette
 from studio.pack_gen.service import PackError
+from studio.pixel_core.core import SCALE, tile_check, verify_files
+from studio.pixel_core.sheets import build_sheet
 
-from .runs import candidate, load_run, pixel_file, with_qa
+from .runs import SAFE_NAME, candidates, load_run, pixel_file, safe_file, with_qa
 
-SOURCE_FIELDS = ("index", "model", "prompt", "seed", "requested_seed",
-                 "generation_seconds", "elapsed_seconds", "reference_path")
+SOURCE_FIELDS = (
+    "index", "provider", "model", "prompt", "seed", "requested_seed",
+    "generation_seconds", "elapsed_seconds", "source_type", "source_name",
+    "filename", "asset_id", "similarity",
+    "source_asset_id", "source_pack_id", "source_slot_id", "source_sha256",
+    "parent_index", "parent_sha256", "reference_path", "reference_sha256",
+)
+SLOT_FIELDS = ("kind", "label", "description", "group", "state", "frame", "frame_count", "appearance")
+
+
+def _json(value):
+    return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode("utf-8")
+
+
+def _digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _snapshot(directory, raw, slot, assets, palette):
+    """Certify the exact bytes to be archived, independently of mutable run paths."""
+    if not raw:
+        raise PackError("该槽位不存在指定的候选图")
+    entry = with_qa(directory, raw)
+    qa = entry["qa"]
+    if qa["passed"] is not True or raw.get("qa", qa) != qa:
+        raise PackError("候选图质检失败或批次报告不一致")
+    pixel = pixel_file(directory, entry)
+    preview = safe_file(directory, entry.get("preview_path"), "candidates")
+    if preview.name != pixel.name.removesuffix(".pixel.png") + ".preview8x.png":
+        raise PackError("候选与预览路径不匹配")
+    saved = assets / f"{slot['id']}.pixel.png"
+    enlarged = assets / "preview8x.png"
+    try:
+        for path, target, scale, field in ((pixel, saved, 1, "pixel_sha256"),
+                                           (preview, enlarged, SCALE, "preview_sha256")):
+            if path.stat().st_size > scale**2 * 2 * 1024**2:
+                raise PackError("候选图或预览超出大小限制")
+            target.write_bytes(path.read_bytes())
+            if field in entry and entry[field] != _digest(target):
+                raise PackError("候选图或预览的 SHA-256 与批次记录不符")
+            with Image.open(target, formats=["PNG"]) as image:
+                if max(image.size) > 512 * scale:
+                    raise PackError("候选图或预览超出逻辑尺寸限制")
+        actual = verify_files(saved, enlarged, palette)
+        if slot["kind"] == "tile":
+            with Image.open(saved) as frame:
+                actual["tile"] = tile_check(frame)
+    except (ValueError, OSError, SyntaxError, Image.DecompressionBombError):
+        raise PackError("无法复检候选图或预览") from None
+    enlarged.unlink()
+    if not actual["passed"] or any(qa.get(k) != v for k, v in actual.items()):
+        raise PackError("候选图或预览未通过落盘 QA 复检")
+    return saved, qa
+
+
+def _selection(directory, selected, positions, stage):
+    spec, meta = load_run(directory)
+    layout = spec["layout"]
+    if (not isinstance(selected, dict) or not isinstance(positions, dict)
+            or set(selected) != set(layout["draw_order"])
+            or not set(positions).issubset(layout["positions"])
+            or any(type(i) is not int or i < 1 for i in selected.values())
+            or any(not isinstance(p, dict) or set(p) != {"x", "y"}
+                   or any(type(v) is not int for v in p.values()) for p in positions.values())):
+        raise PackError("请为每个槽位各选一张候选图，并仅调整前景整数坐标")
+    palette = rgb_palette(spec)
+    manifest = {
+        "run_id": directory.name, "prompt": spec["prompt"], "style": spec["style"],
+        "perspective": spec["perspective"], "palette": spec["palette"], "palette_id": spec["palette_id"],
+        "palette_colors": spec["palette_colors"], "palette_path": "palette.json",
+        "position_space": "bottom anchor in logical pixels from top left, +x right, +y down",
+        "canvas_size": dict(zip(("width", "height"), layout["size"])),
+        "background": layout["background"], "draw_order": layout["draw_order"], "slots": {},
+    }
+    for key in ("order_version", "grid_preset", "style_pack"):
+        if key in spec:
+            manifest[key] = spec[key]
+    assets = stage / "assets"
+    assets.mkdir()
+    choices = {(e["slot"], e["index"]): e for e in candidates(spec, meta)}
+    for slot in spec["slots"]:
+        key = slot["id"]
+        entry = choices.get((key, selected[key]))
+        image, qa = _snapshot(directory, entry, slot, assets, palette)
+        source = {k: entry[k] for k in SOURCE_FIELDS if k in entry}
+        if "asset_id" in source:
+            source.setdefault("source_asset_id", source["asset_id"])
+        if source.setdefault("source_type", "generated") == "generated" and "provider" in meta:
+            source.setdefault("provider", meta["provider"])
+        position = (qa["anchor"] if key == layout["background"]
+                    else positions.get(key, layout["positions"][key]))
+        manifest["slots"][key] = {
+            **{k: slot[k] for k in SLOT_FIELDS if k in slot},
+            "path": f"assets/{image.name}", "sha256": _digest(image),
+            "logical_size": qa["logical_size"], "anchor": qa["anchor"],
+            "position": {"x": position["x"], "y": position["y"]}, "source": source, "qa": qa,
+        }
+    return manifest, palette
+
+
+def _atlas(stage, manifest, palette):
+    slots = manifest.pop("slots")
+    paths = [stage / slot["path"] for slot in slots.values()]
+    result = build_sheet(paths, stage, palette, names=list(slots))
+    for frame in result["frames"]:
+        slot = slots[frame["name"]]
+        frame.update({k: v for k, v in slot.items() if k != "path"})
+    manifest.update(result, image_sha256=_digest(stage / "spritesheet.png"))
+
+
+def _publish(directory, selected, positions, *, sheet):
+    directory = Path(directory)
+    output = directory / "export"
+    if not SAFE_NAME.fullmatch(directory.name) or any(p.is_symlink() for p in (output, *output.parents)):
+        raise PackError("批次或导出目录不安全")
+    output.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output) as tmp:
+        stage = Path(tmp)
+        document, palette = _selection(directory, selected, positions, stage)
+        if sheet:
+            _atlas(stage, document, palette)
+            members = ["spritesheet.png"]
+            index = "atlas.json"
+        else:
+            members = [v["path"] for v in document["slots"].values()]
+            index = "manifest.json"
+        # Every image digest is in the document. Same selection, layout and
+        # provenance produce identical IDs and byte-for-byte deterministic ZIPs.
+        digest = hashlib.sha256(_json(document)).hexdigest()
+        document["pack_id"] = f"{directory.name[:128]}_{digest}"
+        (stage / index).write_bytes(_json(document))
+        (stage / "palette.json").write_bytes(_json(document["palette_colors"]))
+        archive = stage / "bundle.zip"
+        with ZipFile(archive, "x") as z:
+            for name in [*members, "palette.json", index]:
+                z.writestr(ZipInfo(name), (stage / name).read_bytes(), compress_type=ZIP_DEFLATED)
+        suffix = ".atlas.zip" if sheet else ".zip"
+        destination = output / (document["pack_id"] + suffix)
+        # Atomic no-replace publication even across workers. Compare every byte,
+        # including the manifest and images, before serving an existing archive.
+        try:
+            os.link(archive, destination)
+        except FileExistsError:
+            if destination.is_symlink() or not destination.is_file() or _digest(archive) != _digest(destination):
+                raise PackError("已有导出文件被修改或不安全，已拒绝覆盖") from None
+        return destination
 
 
 def pack(directory, selected, positions):
-    spec, meta = load_run(directory)
-    layout = spec["layout"]
-    if set(selected) != set(layout["draw_order"]) or not set(positions).issubset(layout["positions"]):
-        raise PackError("请为每个槽位各选一张候选图，并仅调整前景坐标")
-    pack_id = f"{directory.name}_{uuid4().hex[:10]}"
-    manifest = {
-        "pack_id": pack_id, "run_id": directory.name, "prompt": spec["prompt"],
-        "style": spec["style"], "perspective": spec["perspective"],
-        "palette": spec["palette"], "palette_colors": spec["palette_colors"],
-        "palette_path": "palette.json", "slots": {},
-        "position_space": "bottom anchor in logical pixels from top left, +x right, +y down",
-        "draw_order": layout["draw_order"],
-    }
-    if "grid_preset" in spec:
-        manifest["grid_preset"] = spec["grid_preset"]
-    output = directory / "export"
-    if output.is_symlink():
-        raise PackError("导出目录不能是符号链接")
-    output.mkdir(exist_ok=True)
-    destination = output / f"{pack_id}.zip"
-    with tempfile.TemporaryDirectory(dir=output) as temp:
-        archive = Path(temp) / destination.name
-        with ZipFile(archive, "w", compression=ZIP_DEFLATED) as z:
-            for slot in spec["slots"]:
-                slot_id = slot["id"]
-                entry = with_qa(directory, candidate(spec, meta, slot_id, selected[slot_id]))
-                qa = entry["qa"]
-                image = pixel_file(directory, entry)
-                size = qa["logical_size"]
-                with Image.open(image, formats=["PNG"]) as png:
-                    if png.size != (size["width"], size["height"]):
-                        raise PackError("候选尺寸与质检报告不符")
-                    png.verify()
-                if slot_id == layout["background"]:
-                    position = qa["anchor"]
-                else:
-                    position = positions.get(slot_id, layout["positions"][slot_id])
-                source = {k: entry.get(k) for k in SOURCE_FIELDS}
-                source["provider"] = entry.get("provider", meta["provider"])
-                path = f"assets/{slot_id}.pixel.png"
-                manifest["slots"][slot_id] = {
-                    "kind": slot["kind"], "label": slot["label"],
-                    "description": slot.get("description", ""),
-                    "path": path, "logical_size": size, "anchor": qa["anchor"],
-                    "position": position, "source": source, "qa": qa,
-                }
-                if slot["kind"] == "character":
-                    manifest["slots"][slot_id]["state"] = slot["state"]
-                z.write(image, path)
-            z.writestr("palette.json", json.dumps(spec["palette_colors"], indent=2))
-            z.writestr("manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2))
-        archive.replace(destination)
-    return destination
+    return _publish(directory, selected, positions, sheet=False)
+
+
+def atlas(directory, selected, positions):
+    return _publish(directory, selected, positions, sheet=True)

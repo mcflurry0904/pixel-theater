@@ -1,74 +1,98 @@
-"""Validate slot identities and share one logical layout across CLI, web and ZIP."""
+"""Stable slot identities and integer bottom anchors for any order."""
 
+import math
 import re
 
+from studio.style_pack import KINDS
 from .service import PackError
 
 _SLOT_ID = re.compile(r"[a-z][a-z0-9]*(?:_[a-z0-9]+)*")
-_COUNTS = {"background": 1, "character": 2, "prop": 2}
+_NAMES = dict(zip(KINDS, ("背景", "角色", "道具", "特效", "遮罩", "图标", "界面", "瓦片")))
 _POSES = {"idle": "角色 · 待机", "reaction": "角色 · 反应"}
 _ORIGINAL_GRID = {"background": [160, 90], "character": [32, 32], "prop": [16, 16]}
 
 
 def normalize_slots(slots):
-    """Return copies with safe file stems and display defaults for older packs."""
-    if not isinstance(slots, list):
-        raise PackError("批次缺少槽位清单")
+    """Validate in one pass; legacy characters had two ordered, unnamed poses."""
+    if not isinstance(slots, list) or not slots:
+        raise PackError("订单至少需要一个槽位")
     seen = set()
-    poses = set()
-    counts = dict.fromkeys(_COUNTS, 0)
+    counts = dict.fromkeys(KINDS, 0)
     result = []
     for raw in slots:
-        if not isinstance(raw, dict) or not isinstance(raw.get("kind"), str) or raw["kind"] not in _COUNTS:
+        if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
             raise PackError("无效的槽位类型")
         size = raw.get("logical_size")
-        if not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and n > 0 for n in size):
-            raise PackError("槽位的逻辑尺寸无效")
-        kind = raw["kind"]
-        counts[kind] += 1
-        if counts[kind] > _COUNTS[kind]:
-            raise PackError("槽位数量不符")
-        key = raw.get("id")
+        if not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and 1 <= n <= 512 for n in size):
+            raise PackError("槽位的逻辑宽高须为 1 至 512 的整数")
+        key, kind = raw.get("id"), raw["kind"]
         if not isinstance(key, str) or len(key) > 48 or not _SLOT_ID.fullmatch(key):
             raise PackError("槽位 id 必须是最多 48 字符的英文 snake_case 标识符")
         if key in seen:
             raise PackError(f"槽位 id 重复：{key}")
         seen.add(key)
-
+        counts[kind] += 1
         slot = raw.copy()
+        for field in ("state", "group"):
+            value = slot.get(field)
+            if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > 80):
+                raise PackError("角色状态或分组无效")
+        default = _NAMES[kind] + f" {counts[kind]:02d}"
         if kind == "character":
-            # Old packs recorded the two poses in idle / reaction order.
-            state = slot.setdefault("state", ("idle", "reaction")[counts[kind] - 1])
-            if not isinstance(state, str) or state not in _POSES or state in poses:
-                raise PackError("角色需要各一个待机和反应状态")
-            poses.add(state)
-            default = _POSES[state]
-        else:
-            default = "背景" if kind == "background" else f"道具 {counts[kind]:02d}"
+            n = counts[kind]
+            state = slot.get("state") or ("idle" if n == 1 else "reaction" if n == 2 else key)
+            slot.update(state=state, group=slot.get("group") or "character")
+            default = _POSES.get(state, default)
+        elif kind == "background" and counts[kind] == 1:
+            default = "背景"
         label = slot.get("label")
         slot["label"] = label.strip() if isinstance(label, str) and label.strip() else default
         result.append(slot)
-    if counts != _COUNTS:
-        raise PackError("套图需要一个背景、两个角色状态和两件道具")
     return result
 
 
 def layout_for(spec):
-    """Place normalized slots by role. Coordinates are integer bottom anchors."""
     slots = spec["slots"]
-    background = next(s for s in slots if s["kind"] == "background")
-    poses = {s["state"]: s["id"] for s in slots if s["kind"] == "character"}
-    left, right = (s["id"] for s in slots if s["kind"] == "prop")
-    order = [left, poses["idle"], poses["reaction"], right]
-    width, height = background["logical_size"]
-    # The original 32px character packs placed all four sprites equidistantly.
-    original = "grid_preset" not in spec and spec.get("logical_sizes") == _ORIGINAL_GRID
-    fractions = (.2, .4, .6, .8) if original else (.1, .35, .65, .9)
+    bg = next((s for s in slots if s["kind"] == "background"), None)
+    background = bg["id"] if bg else None
+    actors = [s for s in slots if s["kind"] == "character"]
+    masters, groups = {}, {}
+    for slot in actors:
+        masters[slot["id"]] = groups.setdefault(slot["group"], slot["id"])
+    poses = {s["state"]: s["id"] for s in actors}
+    props = [s["id"] for s in slots if s["kind"] == "prop"]
+    order = [s["id"] for s in slots if s["id"] != background]
+    if bg:
+        width, height = bg["logical_size"]
+    else:
+        widths, heights = zip(*(s["logical_size"] for s in slots))
+        cell_w, cell_h = max(widths), max(heights)
+        # Bound the default contact sheet. Huge orders are inspected per slot.
+        cols = min(math.ceil(math.sqrt(len(order))), max(1, 768 // cell_w))
+        rows = min(math.ceil(len(order) / cols), max(1, 768 // cell_h))
+        width, height = cell_w * cols, cell_h * rows
+
+    if bg and len(order) == 4 and len(props) == 2 and poses.keys() == {"idle", "reaction"}:
+        order = [props[0], poses["idle"], poses["reaction"], props[1]]
+        original = "grid_preset" not in spec and spec.get("logical_sizes") == _ORIGINAL_GRID
+        fractions = (.2, .4, .6, .8) if original else (.1, .35, .65, .9)
+        positions = {k: {"x": round(width * f), "y": round(height * .88)}
+                     for k, f in zip(order, fractions)}
+    elif bg:
+        positions = {}
+        for i, slot in enumerate(s for s in slots if s["id"] != background):
+            full = slot["kind"] in ("background", "overlay")
+            positions[slot["id"]] = {
+                "x": round(width * (.5 if full else (i + .5) / len(order))),
+                "y": height if full else round(height * .88),
+            }
+    else:
+        positions = {key: {"x": round((i % cols + .5) * cell_w),
+                           "y": (i // cols % rows + 1) * cell_h}
+                     for i, key in enumerate(order)}
     return {
-        "background": background["id"], **poses,
-        "draw_order": [background["id"], *order],
-        "positions": {
-            key: {"x": round(width * fraction), "y": round(height * .88)}
-            for key, fraction in zip(order, fractions)
-        },
+        "size": [width, height], "background": background, "masters": masters,
+        "idle": poses.get("idle", actors[0]["id"] if actors else None),
+        "reaction": poses.get("reaction"), "positions": positions,
+        "draw_order": ([background] if background else []) + order,
     }

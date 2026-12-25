@@ -1,0 +1,29 @@
+{
+  "prompt": "港口巡检机器人，待机和挥手，配一枚铜钥匙图标",
+  "style": "16-bit harbor, cool blue steel with warm brass highlights",
+  "style_pack": {
+    "grid_preset": "crisp",
+    "perspective": "side_view",
+    "palette": "endesga32",
+    "resample": "center",
+    "despeckle": true,
+    "outline": null
+  },
+  "candidates": 1,
+  "slots": [
+    {
+      "kind": "character", "id": "robot_idle", "label": "巡检机器人待机",
+      "group": "harbor_robot", "state": "idle",
+      "appearance": "small blue inspection robot with a brass antenna and amber eyes",
+      "description": "standing upright, both hands resting at its sides"
+    },
+    {
+      "kind": "character", "id": "robot_wave", "label": "巡检机器人挥手",
+      "group": "harbor_robot", "state": "wave", "description": "waving with its right hand"
+    },
+    {
+      "kind": "icon", "id": "icon_brass_key", "label": "铜钥匙",
+      "logical_size": [24, 24], "description": "small brass key with a round head"
+    }
+  ]
+}

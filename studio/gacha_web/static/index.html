@@ -4,16 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#0e1018">
-  <title>套图抽卡台 · 像素剧场</title>
+  <title>像素工作台 · 像素剧场</title>
   <link rel="icon" href="/static/mark.svg">
   <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/workshop.css">
   <script type="module" src="/static/app.js"></script>
 </head>
 <body>
 <header class="appbar">
   <div class="wrap row">
     <div class="brand"><img src="/static/mark.svg" alt="" width="40" height="40">像素剧场</div>
-    <span class="product">套图抽卡台</span>
+    <span class="product">像素工作台</span>
+    <button id="new-order" class="primary"><i data-icon="plus"></i><span>新建订单</span></button>
+    <button id="library-open" class="button" hidden title="检索资产库"><i data-icon="library"></i><span>资产库</span></button>
     <div class="history-wrap">
       <button id="history" title="历史批次" aria-haspopup="true" aria-expanded="false" aria-controls="run-list">
         <i data-icon="history"></i><span>历史批次</span><i data-icon="down"></i>
@@ -23,7 +26,13 @@
         <div id="records"></div>
       </section>
     </div>
-    <button id="export" class="primary" disabled><i data-icon="download"></i><span>导出定稿套图</span></button>
+    <div class="export-wrap row">
+      <button id="export" class="button" disabled title="导出定稿套图 ZIP"><i data-icon="download"></i><span>导出定稿套图</span></button>
+      <button id="export-toggle" class="button" title="更多导出格式" aria-expanded="false" aria-controls="exports"><i data-icon="down"></i></button>
+      <section id="exports" class="popover" hidden>
+        <button id="atlas" disabled><i data-icon="grid"></i><span>精灵表 + Atlas JSON<small>游戏引擎图集 · ZIP</small></span></button>
+      </section>
+    </div>
   </div>
 </header>
 <div class="wrap empty" id="empty" role="status">正在读取本地批次…</div>
@@ -34,6 +43,10 @@
         <div class="live"><b></b>LIVE</div>
         <h1 id="concept"></h1>
         <div class="row tools">
+          <select id="mode" aria-label="预览模式" title="预览模式">
+            <option value="scene">叠景</option><option value="single">单图</option>
+            <option value="animation">逐帧</option><option value="tile">平铺</option>
+          </select>
           <div class="zoom row" aria-label="画布缩放">
             <button id="fit" title="以整数倍显示完整画面">适应</button>
             <button data-zoom="4">4×</button><button data-zoom="6">6×</button><button data-zoom="8">8×</button>
@@ -45,12 +58,20 @@
       <div id="port">
         <canvas id="scene" tabindex="0" aria-label="叠景画布，可拖动前景或使用方向键微调当前图层"></canvas>
       </div>
+      <div id="filmstrip" class="row" hidden>
+        <button id="play" class="icon" title="播放 / 暂停"><i data-icon="play"></i></button>
+        <button id="prev" class="icon" title="上一帧"><i data-icon="left"></i></button>
+        <input id="frame" type="range" min="1" value="1" step="1" aria-label="帧序号">
+        <button id="next" class="icon" title="下一帧"><i data-icon="right"></i></button>
+        <output id="counter"></output>
+        <label class="row"><input id="fps" type="number" value="6" min="1" max="60" step="1"> FPS</label>
+      </div>
       <div class="stage-foot row">
         <span class="row"><i data-icon="frame"></i><span id="size"></span></span>
         <span class="row"><i data-icon="view"></i><span id="view"></span></span>
         <button id="palette" aria-expanded="false" aria-controls="swatch-list" title="查看调色板"><span id="strip"></span><span id="palette-name"></span><i data-icon="up"></i></button>
         <div id="swatch-list" class="popover" hidden></div>
-        <span class="hint row"><i data-icon="move"></i>拖动精灵或按方向键微调</span>
+        <span id="mode-note" class="hint row"></span>
       </div>
     </section>
     <aside class="panel layers">
@@ -60,10 +81,13 @@
       </div>
       <div id="layer-list"></div>
       <div class="inspector">
+        <div id="focus-slot" hidden></div>
+        <div id="controls">
         <div class="row"><h3>锚点位置</h3><span class="unit">PX</span></div>
         <div class="xy">
           <label><span>X</span><input type="number" id="x" step="1" aria-label="锚点 X 坐标"></label>
           <label><span>Y</span><input type="number" id="y" step="1" aria-label="锚点 Y 坐标"></label>
+        </div>
         </div>
       </div>
     </aside>
@@ -72,12 +96,13 @@
     <div class="row pool-head">
       <h2><i data-icon="cards"></i>候选卡池</h2>
       <span id="count"></span>
+      <input type="search" id="filter" aria-label="查找槽位" placeholder="查找槽位" hidden>
       <span class="pool-status row"><i data-icon="checkCircle"></i><span id="summary"></span></span>
       <button id="commit" class="button" hidden disabled title="将当前选卡与站位导出到本地并上传至资产库">
         <i data-icon="layers"></i><span>入库到资产库</span>
       </button>
     </div>
-    <div id="deck"></div>
+    <div id="deck"></div><p id="no-slots" hidden>没有匹配的槽位</p>
   </section>
 </main>
 <dialog id="roll">
@@ -94,6 +119,127 @@
       <button id="confirm" class="primary"><i data-icon="dice"></i><span>重抽 1 张</span></button>
     </div>
   </form>
+</dialog>
+<dialog id="order" class="work-dialog">
+  <div class="dialog-head row">
+    <h2><i data-icon="cards"></i><span id="order-title">新建订单</span></h2>
+    <button class="icon" title="关闭订单" data-close><i data-icon="close"></i></button>
+  </div>
+  <div id="order-body">
+    <section class="dialog-content">
+      <div class="row sub-head">
+        <div class="tabs row">
+          <button id="slots-tab" aria-pressed="true">槽位清单</button>
+          <button id="json-tab" aria-pressed="false">订单 JSON</button>
+        </div>
+        <button id="new-draft" class="text-btn"><i data-icon="plus"></i>清空草稿</button>
+      </div>
+      <div id="visual-order">
+        <div class="plan-box row">
+          <input id="order-prompt" aria-label="订单提示词" placeholder="用一句话描述素材，如「森林小屋的四枚背包图标」">
+          <button class="button" id="plan" title="调用文本模型生成清单，消耗文本额度"><i data-icon="spark"></i><span>智能拆单</span></button>
+        </div>
+        <p class="muted">智能拆单会调用文本模型并替换当前清单。也可直接添加槽位，或粘贴订单 JSON。</p>
+        <div class="style-pack">
+          <label class="wide">画风<input id="order-style" placeholder="色彩、光照、年代感"></label>
+          <label>色板<select id="order-palette"></select></label>
+          <label>视角<select id="order-view"><option value="side_view">侧视图</option><option value="top_down">俯视图</option></select></label>
+          <label class="wide" id="custom-colors" hidden>自定义色板<input id="order-colors" placeholder="#ffffff, #242834, #ff7755"></label>
+          <label>网格档位<select id="order-grid"></select></label>
+          <label>重采样<select id="order-sampling"><option value="nearest">最近邻</option><option value="center">块中心</option><option value="mode">众数</option></select></label>
+          <label>描边<select id="order-outline"><option value="">无描边</option><option value="auto">自动</option><option value="custom">自选颜色</option></select></label>
+          <label id="outline-color" hidden>描边颜色<input type="color" id="order-hex" value="#282335"></label>
+          <label>去背容差<input id="order-tolerance" type="number" required min="0" max="255" value="64"></label>
+          <label class="check row"><input id="order-clean" type="checkbox">清理孤立杂点</label>
+        </div>
+        <div class="row sub-head">
+          <h3>素材槽位 <small id="order-count"></small></h3>
+          <button id="add-slot" class="button"><i data-icon="plus"></i>添加槽位</button>
+        </div>
+        <div id="order-slots"></div>
+        <p class="muted">同组角色首个状态作为主基准，后续按序派生。修改尺寸可覆盖网格档位。</p>
+      </div>
+      <div id="text-order" hidden>
+        <textarea id="order-json" aria-label="订单 JSON" spellcheck="false"></textarea>
+        <div class="row">
+          <button id="save-json" class="text-btn"><i data-icon="download"></i>下载订单</button>
+          <button id="apply-json" class="button">应用 JSON</button>
+        </div>
+      </div>
+    </section>
+    <footer class="dialog-foot">
+      <div class="production">
+        <label>生产方式<select id="produce-mode"><option value="import">手动导入</option><option value="generate">在线生成</option><option value="reuse">优先复用</option><option value="reuse-only">只查资产库</option></select></label>
+        <label>通道<select id="provider"><option value="volc">火山方舟</option><option value="hf">Hugging Face</option><option value="colab">Colab</option></select></label>
+        <label>候选数<input id="candidates" type="number" min="1" max="8" value="1"></label>
+        <label>生图上限<input id="budget" type="number" min="0" value="40"></label>
+        <label id="similarity" hidden>复用阈值<input id="threshold" type="number" min="0" max="1" step=".01" value=".9"></label>
+      </div>
+      <div class="row"><span id="estimate" class="muted"></span><button id="launch" class="primary"><i data-icon="play"></i>开炉</button></div>
+    </footer>
+  </div>
+  <section id="progress-body" class="dialog-content" hidden>
+    <div class="row"><h3 id="progress-label"></h3><span class="muted" id="progress-count"></span></div>
+    <progress id="progress"></progress>
+    <div id="progress-list"></div>
+    <div class="actions row">
+      <button id="job-back" class="button">返回清单</button>
+      <button id="job-open" class="primary" hidden>查看批次</button>
+    </div>
+  </section>
+  <div class="notice" id="order-notice" role="status" hidden></div>
+</dialog>
+<dialog id="editor" class="work-dialog">
+  <div class="dialog-head row">
+    <h2><i data-icon="pencil"></i>像素微修</h2>
+    <button class="icon" title="关闭微修" data-close><i data-icon="close"></i></button>
+  </div>
+  <div class="dialog-content">
+    <div class="row sub-head"><h3 id="editor-slot"></h3><small id="editor-size"></small></div>
+    <div class="row edit-tools">
+      <button class="icon" title="画笔 B" data-tool="brush"><i data-icon="pencil"></i></button>
+      <button class="icon" title="橡皮擦 E" data-tool="erase"><i data-icon="erase"></i></button>
+      <button class="icon" title="吸管 I" data-tool="pick"><i data-icon="pick"></i></button>
+      <button class="icon" title="撤销" id="undo"><i data-icon="undo"></i></button>
+      <button class="icon" title="重做" id="redo"><i data-icon="redo"></i></button>
+      <button class="icon" title="像素网格" id="edit-grid" aria-pressed="true"><i data-icon="grid"></i></button>
+      <select id="edit-zoom" aria-label="微修放大倍数"></select>
+    </div>
+    <div id="edit-view">
+      <div id="edit-gridbox"><canvas id="edit-canvas" aria-label="微修画布"></canvas></div>
+    </div>
+    <div class="row color-info"><span id="edit-color"></span><span id="edit-point"></span></div>
+    <div id="edit-colors" aria-label="订单色板"></div>
+  </div>
+  <div class="notice" id="edit-notice" role="status" hidden></div>
+  <div class="dialog-foot row">
+    <span class="muted">仅使用订单色板。保存后重新质检，原图保留。</span>
+    <button class="primary" id="save-edit"><i data-icon="plus"></i>保存为新候选</button>
+  </div>
+</dialog>
+<dialog id="library" class="work-dialog">
+  <div class="dialog-head row">
+    <h2><i data-icon="library"></i>资产库</h2>
+    <button class="icon" title="关闭资产库" data-close><i data-icon="close"></i></button>
+  </div>
+  <section class="dialog-content">
+    <form id="library-form">
+      <div class="row">
+        <input type="search" id="library-query" aria-label="语义检索" placeholder="搜索中文名称或描述…" maxlength="4096" required>
+        <button id="library-search" class="primary"><i data-icon="search"></i>检索</button>
+      </div>
+      <label id="target-wrap">拉入目标槽位<select id="library-target"></select></label>
+      <div class="library-filters">
+        <label>色板<select id="library-palette"></select></label>
+        <label>视角<select id="library-view"><option value="side_view">侧视图</option><option value="top_down">俯视图</option></select></label>
+        <label>网格<select id="library-grid"></select></label>
+        <label>类型<select id="library-kind"></select></label>
+      </div>
+      <p class="muted">检索会使用向量服务。仅可拉入与当前订单画风及目标类型相符的素材。</p>
+    </form>
+    <div class="notice" id="library-notice" role="status" hidden></div>
+    <div id="library-results"></div>
+  </section>
 </dialog>
 <div id="toast" role="status" hidden></div>
 </body>

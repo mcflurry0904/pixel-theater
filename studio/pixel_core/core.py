@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image
 
 PALETTES = {
     "pico8": """
@@ -28,6 +28,10 @@ def load_palette(spec: str) -> list[tuple[int, int, int]]:
     if spec in PALETTES:
         colors = PALETTES[spec].split()
     else:
+        if has_link(spec):
+            raise ValueError("自定义色板不能是符号链接")
+        if has_link(spec):
+            raise ValueError("色板路径不支持符号链接")
         colors = json.loads(Path(spec).read_text(encoding="utf-8"))
     if not isinstance(colors, list) or not colors:
         raise ValueError("palette must be a non-empty JSON array")
@@ -100,6 +104,33 @@ def clean_matte_edge(rgba, outside, matte, contrast):
         outside[y[removed], x[removed]] = True
 
 
+def _outside_mask(candidate):
+    """Visit four-connected horizontal spans. A true ring links all borders."""
+    # False sentinels on both sides keep find/rfind inside the current row.
+    padded = np.pad(candidate, 2)
+    padded[1:-1, 1] = padded[1:-1, -2] = True
+    padded[1, 1:-1] = padded[-2, 1:-1] = True
+    stride = padded.shape[1]
+    data = bytearray(padded.tobytes())
+    stack = [stride + 1]
+    while stack:
+        seed = stack.pop()
+        if not data[seed]:
+            continue
+        left = data.rfind(0, 0, seed) + 1
+        right = data.find(0, seed)
+        data[left:right] = bytes(right - left)
+        # Queue one seed per overlapping run in the rows above and below.
+        for shift in (-stride, stride):
+            stop = right + shift
+            start = data.find(1, left + shift, stop)
+            while start >= 0:
+                stack.append(start)
+                start = data.find(1, data.find(0, start), stop)
+    interior = np.frombuffer(data, dtype=bool).reshape(padded.shape)[2:-2, 2:-2]
+    return candidate & ~interior
+
+
 def clear_background(rgba: np.ndarray, tolerance: int):
     """Clear only border-connected near-matte pixels, preserving interior details."""
     border = np.concatenate((rgba[0], rgba[-1], rgba[1:-1, 0], rgba[1:-1, -1]))
@@ -111,42 +142,145 @@ def clear_background(rgba: np.ndarray, tolerance: int):
     for channel, value in enumerate(matte):
         np.maximum(contrast, np.abs(rgba[:, :, channel] - value), out=contrast)
     candidate = (contrast <= tolerance) | (rgba[:, :, 3] < 128)
-    # Connect every edge to one exterior seed. Keep enclosed islands intact.
-    mask = ImageOps.expand(Image.fromarray(candidate.astype(np.uint8)), 1, fill=1)
-    ImageDraw.floodfill(mask, (0, 0), 2)
-    outside = np.asarray(mask)[1:-1, 1:-1] == 2
+    outside = _outside_mask(candidate)
     rgba[outside, 3] = 0
     clean_matte_edge(rgba, outside, matte, contrast)
 
 
-def quantize(rgba, palette):
+def _nearest_indices(pixels, colors):
     """Nearest squared RGB distance. Ties go to the first palette entry."""
-    opaque = rgba[:, :, 3] == 255
-    colors = np.asarray(palette, dtype=np.int32)
-    pixels = rgba[opaque, :3]
+    indices = np.empty(len(pixels), dtype=np.int32)
     # Bound temporary distance matrices even for large custom palettes.
     chunk = max(1, 262144 // len(colors))
     for start in range(0, len(pixels), chunk):
-        batch = pixels[start:start + chunk]
-        delta = batch[:, None, :] - colors
+        delta = pixels[start:start + chunk, None, :] - colors
         distances = np.einsum("ijk,ijk->ij", delta, delta)
-        batch[:] = colors[distances.argmin(axis=1)]
-    rgba[opaque, :3] = pixels
+        indices[start:start + chunk] = distances.argmin(axis=1)
+    return indices
 
 
-def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False):
+def quantize(rgba, palette):
+    opaque = rgba[:, :, 3] == 255
+    colors = np.asarray(palette, dtype=np.int32)
+    rgba[opaque, :3] = colors[_nearest_indices(rgba[opaque, :3], colors)]
+
+
+def _intervals(source, target, center):
+    """Non-overlapping blocks when reducing, nearest pixel when enlarging."""
+    if target >= source:
+        start = (2 * np.arange(target) + 1) * source // (2 * target)
+        return start, start + 1
+    edges = np.arange(target + 1) * source // target
+    inset = np.diff(edges) // 4 if center else 0
+    return edges[:-1] + inset, edges[1:] - inset
+
+
+def _sample_blocks(rgba, size, palette, center):
+    """Vote on opacity first, then on palette colors, with no interpolated RGB."""
+    w, h = size
+    x0, x1 = _intervals(rgba.shape[1], w, center)
+    y0, y1 = _intervals(rgba.shape[0], h, center)
+    colors = np.asarray(palette, dtype=np.int32)
+    # Index 0 is transparent. Limit the histogram width for large custom palettes.
+    table = np.array([(0, 0, 0, 0)] + [(*c, 255) for c in palette], dtype=np.uint8)
+    stride = len(table)
+    result = np.zeros((h, w), dtype=np.int32)
+    chunk = max(1, 262144 // stride)
+    for start in range(0, w, chunk):
+        widths = (x1 - x0)[start:start + chunk]
+        cols = np.repeat(np.arange(len(widths)), widths)
+        offsets = widths.cumsum() - widths
+        x = x0[start:start + chunk][cols] + np.arange(len(cols)) - offsets[cols]
+        for y, (top, bottom) in enumerate(zip(y0, y1)):
+            samples = rgba[top:bottom, x]
+            opaque = samples[:, :, 3] == 255
+            votes = np.zeros(opaque.shape, dtype=np.int32)
+            votes[opaque] = 1 + _nearest_indices(samples[opaque, :3], colors)
+            counts = np.bincount((votes + cols * stride).ravel(),
+                                 minlength=len(widths) * stride).reshape(-1, stride)
+            winner = counts[:, 1:].argmax(axis=1) + 1
+            middle = votes[(bottom - top) // 2, offsets + widths // 2]
+            rows = np.arange(len(widths))
+            tied = (middle != 0) & (counts[rows, middle] == counts[rows, winner])
+            winner[tied] = middle[tied]
+            balance = widths * (bottom - top) - 2 * counts[:, 0]
+            winner[(balance < 0) | ((balance == 0) & (middle == 0))] = 0
+            result[y, start:start + chunk] = winner
+    return table[result]
+
+
+def _despeckle(pixels):
+    """Only replace opaque singletons strictly inside a uniform eight-pixel ring."""
+    h, w = pixels.shape[:2]
+    if min(h, w) < 3:
+        return
+    packed = pixels.view(np.uint32)[:, :, 0]
+    ring = packed[:-2, :-2]
+    isolated = (pixels[1:-1, 1:-1, 3] == 255) & (packed[1:-1, 1:-1] != ring)
+    for y in range(3):
+        for x in range(3):
+            if (y, x) != (1, 1):
+                isolated &= packed[y:y+h-2, x:x+w-2] == ring
+    # Preserve sparse effects that consist entirely of individual particles.
+    if isolated.sum() < np.count_nonzero(pixels[:, :, 3]):
+        packed[1:-1, 1:-1][isolated] = ring[isolated]
+
+
+def _outline(pixels, palette, outline):
+    if outline == "auto":
+        color = min(palette, key=lambda c: 299*c[0] + 587*c[1] + 114*c[2])
+    elif isinstance(outline, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}", outline):
+        rgb = np.array([list(bytes.fromhex(outline.lstrip("#")))], dtype=np.int32)
+        color = palette[_nearest_indices(rgb, np.asarray(palette, dtype=np.int32))[0]]
+    else:
+        raise ValueError("outline must be auto or #RRGGBB")
+    opaque = pixels[:, :, 3] == 255
+    adjacent = np.zeros_like(opaque)
+    adjacent[1:] |= opaque[:-1]
+    adjacent[:-1] |= opaque[1:]
+    adjacent[:, 1:] |= opaque[:, :-1]
+    adjacent[:, :-1] |= opaque[:, 1:]
+    pixels[adjacent & _outside_mask(~opaque)] = (*color, 255)
+
+
+def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False,
+              resample="nearest", despeckle=False, outline=None):
+    if resample not in ("nearest", "center", "mode"):
+        raise ValueError("resample must be nearest, center or mode")
     rgba = np.array(image.convert("RGBA"))
     if remove_bg:
         clear_background(rgba, tolerance)
     rgba[:, :, 3] = np.where(rgba[:, :, 3] >= 128, 255, 0)
     rgba[rgba[:, :, 3] == 0] = 0
-    grid = Image.fromarray(rgba).resize(size, Image.Resampling.NEAREST)
+    if resample == "nearest" or (size[0] >= image.width and size[1] >= image.height):
+        pixels = np.array(Image.fromarray(rgba).resize(size, Image.Resampling.NEAREST))
+        quantize(pixels, palette)
+    else:
+        pixels = _sample_blocks(rgba, size, palette, center=resample == "center")
+    if despeckle:
+        _despeckle(pixels)
+    if outline is not None:
+        _outline(pixels, palette, outline)
+    grid = Image.fromarray(pixels)
     bounds = grid.getchannel("A").getbbox()
-    if trim and bounds:
-        grid = grid.crop(bounds)
-    pixels = np.array(grid)
-    quantize(pixels, palette)
-    return Image.fromarray(pixels)
+    return grid.crop(bounds) if trim and bounds else grid
+
+
+def tile_check(image):
+    """Strict exact-edge check in both directions, ignoring invisible RGB."""
+    pixels = np.array(image.convert("RGBA"))
+    pixels[pixels[:, :, 3] == 0] = 0
+    x = int(np.any(pixels[:, 0] != pixels[:, -1], axis=1).sum())
+    y = int(np.any(pixels[0] != pixels[-1], axis=1).sum())
+    return {"seamless": x == y == 0, "horizontal_mismatches": x, "vertical_mismatches": y}
+
+
+def tile_preview(image):
+    tiled = Image.new("RGBA", (image.width * 3, image.height * 3))
+    for row in range(3):
+        for col in range(3):
+            tiled.paste(image, (col * image.width, row * image.height))
+    return tiled
 
 
 def uneven_runs(lines):
@@ -244,3 +378,33 @@ def inspect_output(logical, preview, palette):
         "mixels_warning": mixels,
         "passed": bool(used) and in_palette and semi == 0 and not mixels,
     }
+
+
+def has_link(path):
+    path = Path(path)
+    return any(p.is_symlink() for p in (path, *path.parents))
+
+
+def read_png(path, *, max_pixels=None):
+    """Validate PNG chunks and decode the same regular file, including alpha."""
+    path = Path(path)
+    if has_link(path) or not path.is_file():
+        raise ValueError("需要普通 PNG 文件，禁止符号链接")
+    try:
+        with path.open("rb") as stream:
+            with Image.open(stream, formats=["PNG"]) as source:
+                if source.n_frames != 1:
+                    raise ValueError("每个输入必须是单帧 PNG")
+                if max_pixels is not None and source.width * source.height > max_pixels:
+                    raise ValueError("单帧超出质检尺寸限制")
+                source.verify()
+            stream.seek(0)
+            with Image.open(stream, formats=["PNG"]) as source:
+                return source.convert("RGBA")
+    except (SyntaxError, OSError, Image.DecompressionBombError, OverflowError):
+        raise ValueError("PNG 文件损坏或尺寸过大") from None
+
+
+def verify_files(pixel_path, preview_path, palette):
+    """Read both PNGs from disk and certify their actual RGBA pixels."""
+    return inspect_output(read_png(pixel_path), read_png(preview_path), palette)

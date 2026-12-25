@@ -6,6 +6,7 @@ CREATE TABLE IF NOT EXISTS packs (
     prompt text NOT NULL,
     style text NOT NULL,
     palette text NOT NULL,
+    palette_id text NOT NULL,
     perspective text NOT NULL,
     grid_preset text NOT NULL,
     manifest_json jsonb NOT NULL,
@@ -17,10 +18,11 @@ CREATE TABLE IF NOT EXISTS assets (
     asset_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     pack_id text NOT NULL REFERENCES packs(pack_id),
     slot_id text NOT NULL,
-    kind text NOT NULL CHECK (kind IN ('background', 'character', 'prop')),
+    kind text NOT NULL,
     label text NOT NULL,
     state text,
     palette text NOT NULL,
+    palette_id text NOT NULL,
     perspective text NOT NULL,
     grid_preset text NOT NULL,
     logical_w integer NOT NULL CHECK (logical_w > 0),
@@ -37,7 +39,22 @@ CREATE TABLE IF NOT EXISTS assets (
     UNIQUE (pack_id, slot_id)
 );
 
-CREATE INDEX IF NOT EXISTS assets_style_idx
-    ON assets (palette, perspective, grid_preset, embedding_model, kind);
+-- Upgrade the original schema in place. database.initialize() fills missing IDs
+-- from the historical palette snapshots before enforcing NOT NULL at commit.
+ALTER TABLE packs ADD COLUMN IF NOT EXISTS palette_id text;
+ALTER TABLE assets ADD COLUMN IF NOT EXISTS palette_id text;
+ALTER TABLE assets DROP CONSTRAINT IF EXISTS assets_kind_check;
+DO $migration$
+BEGIN
+    IF NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid = 'assets'::regclass
+                   AND conname = 'assets_kind_v2_check') THEN
+        ALTER TABLE assets ADD CONSTRAINT assets_kind_v2_check
+            CHECK (kind IN ('background', 'character', 'prop', 'vfx', 'overlay', 'icon', 'ui', 'tile'));
+    END IF;
+END;
+$migration$;
+
+CREATE INDEX IF NOT EXISTS assets_palette_id_idx
+    ON assets (palette_id, perspective, grid_preset, embedding_model, kind);
 CREATE INDEX IF NOT EXISTS assets_sha_idx ON assets (sha256);
 CREATE INDEX IF NOT EXISTS assets_cosine_idx ON assets USING hnsw ({cosine_index});

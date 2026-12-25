@@ -1,4 +1,18 @@
 const paths = {
+  plus:'M12 4v16M4 12h16',
+  upload:'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
+  library:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',
+  pencil:'m4 15 12-12 5 5-12 12-6 1zM13 6l5 5',
+  erase:'M10 20H7l-5-5L15 2l7 7-11 11H9m-3-9 7 7m-3 2h12',
+  pick:'m13 5 6 6M4 17l10-10 3 3L7 20l-4 1zM15 7l4-4a1.5 1.5 0 0 1 2 2l-4 4',
+  undo:'M9 5 3 11l6 6M3 11h11a6 6 0 0 1 6 6v2',
+  redo:'m15 5 6 6-6 6m6-6H10a6 6 0 0 0-6 6v2',
+  search:'M17 17l5 5M19 11a8 8 0 1 1-16 0 8 8 0 1 1 16 0',
+  play:'M6 3v18l14-9z', pause:'M8 4v16M16 4v16',
+  left:'m15 5-7 7 7 7',right:'m9 5 7 7-7 7',
+  copy:'M3 16V3h13v4M8 8h13v13H8z',
+  trash:'M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7M14 10v7',
+
   history:'M3 5v5h5M3.3 10a9 9 0 1 1 .7 7M12 7v5l4 2',
   reset:'M3 5v6h6M3 11a9 9 0 1 1 2 7',
   refresh:'M21 3v6h-6M3 21v-6h6M21 9a9 9 0 0 0-16-3M3 15a9 9 0 0 0 16 3',

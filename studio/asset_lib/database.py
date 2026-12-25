@@ -5,8 +5,10 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 
+from studio.style_pack import palette_id
+
 from .embeddings import MAX_DIMENSIONS
-from .errors import LibraryError
+from .errors import LibraryError, ValidationError
 
 
 def dsn():
@@ -40,6 +42,28 @@ def _check_dimensions(conn, dimensions):
         raise LibraryError("数据库 embedding 维度与 EMBEDDING_DIMENSIONS 不一致，请切换到匹配的数据库或迁移向量")
 
 
+def _backfill_palettes(conn):
+    # Never infer custom IDs from old names such as "palette.json". Use the
+    # same canonicalization as new orders and leave the stored manifest intact.
+    rows = conn.execute("""
+        SELECT pack_id, palette, manifest_json -> 'palette_colors' AS colors
+        FROM packs WHERE palette_id IS NULL
+    """)
+    with conn.cursor() as updates:
+        while batch := rows.fetchmany(256):
+            try:
+                values = [(palette_id(r["palette"], r["colors"]), r["pack_id"]) for r in batch]
+            except (TypeError, ValueError, AttributeError):
+                raise LibraryError("历史套图色板快照损坏，已回滚迁移") from None
+            updates.executemany("UPDATE packs SET palette_id = %s WHERE pack_id = %s", values)
+    conn.execute("""
+        UPDATE assets AS a SET palette_id = p.palette_id FROM packs AS p
+        WHERE a.pack_id = p.pack_id AND a.palette_id IS NULL;
+        ALTER TABLE packs ALTER COLUMN palette_id SET NOT NULL;
+        ALTER TABLE assets ALTER COLUMN palette_id SET NOT NULL;
+    """)
+
+
 def initialize(dimensions):
     if type(dimensions) is not int or not 1 <= dimensions <= MAX_DIMENSIONS:
         raise LibraryError("无效的 embedding 维度")
@@ -50,6 +74,7 @@ def initialize(dimensions):
     with connection() as conn:
         conn.execute(schema.replace("{dimensions}", str(dimensions)).replace("{cosine_index}", index))
         _check_dimensions(conn, dimensions)
+        _backfill_palettes(conn)
 
 
 def _lookup(conn, pack_id, digest):
@@ -59,7 +84,7 @@ def _lookup(conn, pack_id, digest):
         ORDER BY (pack_id = %s) DESC LIMIT 1
     """, (pack_id, digest, pack_id)).fetchone()
     if row and row["content_sha256"] != digest:
-        raise LibraryError("pack_id 已存在，但套图内容或 Embedding 模型不同，已拒绝覆盖")
+        raise ValidationError("pack_id 已存在，但套图内容或 Embedding 模型不同，已拒绝覆盖")
     return row["pack_id"] if row else None
 
 
@@ -74,10 +99,10 @@ def save(manifest, digest, assets, model_id):
     pack_id = manifest["pack_id"]
     with connection() as conn:
         row = conn.execute("""
-            INSERT INTO packs (pack_id, content_sha256, prompt, style, palette, perspective,
-                               grid_preset, manifest_json)
-            VALUES (%(pack_id)s, %(digest)s, %(prompt)s, %(style)s, %(palette)s, %(perspective)s,
-                    %(grid_preset)s, %(manifest)s::jsonb)
+            INSERT INTO packs (pack_id, content_sha256, prompt, style, palette, palette_id,
+                               perspective, grid_preset, manifest_json)
+            VALUES (%(pack_id)s, %(digest)s, %(prompt)s, %(style)s, %(palette)s, %(palette_id)s,
+                    %(perspective)s, %(grid_preset)s, %(manifest)s::jsonb)
             ON CONFLICT DO NOTHING RETURNING pack_id
         """, {**manifest, "digest": digest, "manifest": json.dumps(manifest)}).fetchone()
         if not row:
@@ -85,12 +110,12 @@ def save(manifest, digest, assets, model_id):
         for asset in assets:
             conn.execute("""
                 INSERT INTO assets (
-                    pack_id, slot_id, kind, label, state, palette, perspective, grid_preset,
-                    logical_w, logical_h, anchor_x, anchor_y, s3_key, sha256, semantic_text,
+                    pack_id, slot_id, kind, label, state, palette, palette_id, perspective,
+                    grid_preset, logical_w, logical_h, anchor_x, anchor_y, s3_key, sha256, semantic_text,
                     embedding_model, embedding, source_json, qa_json
                 ) VALUES (
                     %(pack_id)s, %(slot_id)s, %(kind)s, %(label)s, %(state)s, %(palette)s,
-                    %(perspective)s, %(grid_preset)s, %(logical_w)s, %(logical_h)s, %(anchor_x)s,
+                    %(palette_id)s, %(perspective)s, %(grid_preset)s, %(logical_w)s, %(logical_h)s, %(anchor_x)s,
                     %(anchor_y)s, %(s3_key)s, %(sha256)s, %(semantic_text)s, %(model)s,
                     %(embedding)s::vector, %(source)s::jsonb, %(qa)s::jsonb
                 )
@@ -99,25 +124,38 @@ def save(manifest, digest, assets, model_id):
         return pack_id, True
 
 
+ASSET_FIELDS = """
+    asset_id, pack_id, slot_id, kind, label, state, palette, palette_id, perspective,
+    grid_preset, logical_w, logical_h, anchor_x, anchor_y, s3_key, sha256
+"""
+
+
+def asset(asset_id):
+    with connection() as conn:
+        row = conn.execute(f"SELECT {ASSET_FIELDS} FROM assets WHERE asset_id = %s",
+                           (asset_id,)).fetchone()
+    if not row:
+        raise ValidationError("找不到指定资产")
+    return row
+
+
 # An ANN scan can silently lose valid neighbors when filters remove most hits.
 # Materialize the hard-filtered subset first, then rank its distinct PNGs exactly.
 STYLE_FILTER = """
-    palette = %(palette)s AND perspective = %(perspective)s
+    palette_id = %(palette)s AND perspective = %(perspective)s
     AND grid_preset = %(grid_preset)s AND embedding_model = %(model)s
     AND kind = COALESCE(%(kind)s, kind)
 """
 SEARCH_SQL = f"""
     WITH eligible AS MATERIALIZED (
-        SELECT asset_id, pack_id, slot_id, kind, label, state, s3_key, sha256,
-               logical_w, logical_h, embedding
+        SELECT {ASSET_FIELDS}, embedding
         FROM assets
         WHERE {STYLE_FILTER}
     ), best AS (
-        SELECT DISTINCT ON (sha256) asset_id, pack_id, slot_id, kind, label, state,
-               s3_key, sha256, logical_w, logical_h, embedding <=> %(vector)s::vector AS distance
+        SELECT DISTINCT ON (sha256) {ASSET_FIELDS}, embedding <=> %(vector)s::vector AS distance
         FROM eligible ORDER BY sha256, distance, asset_id
     )
-    SELECT asset_id, pack_id, slot_id, kind, label, state, s3_key, sha256,
+    SELECT {ASSET_FIELDS},
            jsonb_build_object('width', logical_w, 'height', logical_h) AS logical_size,
            1 - distance AS similarity
     FROM best ORDER BY distance, asset_id LIMIT %(top_k)s

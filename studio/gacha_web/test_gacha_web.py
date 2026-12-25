@@ -380,5 +380,13 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(list((self.folder / "export").glob("*.zip")))
 
 
+def load_tests(loader, tests, pattern):
+    if pattern is None:
+        from . import test_export_v2, test_workshop
+        for module in (test_export_v2, test_workshop):
+            tests.addTests(loader.loadTestsFromModule(module))
+    return tests
+
+
 if __name__ == "__main__":
     unittest.main()

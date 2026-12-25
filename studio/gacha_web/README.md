@@ -1,41 +1,42 @@
-# 像素剧场 · 套图抽卡台
+# 真像素工作台
 
-在仓库根目录用 Python 3.12 运行。首次安装依赖后无需前端构建。
+从仓库根目录执行以下命令。使用 Python 3.12，无需前端构建。
 
 ```sh
 python3 -m pip install -r studio/gacha_web/requirements.txt
-python3 -m studio.gacha_web --host 0.0.0.0 --port 8765
+python3 -m studio.gacha_web --host 127.0.0.1 --port 8765
 ```
 
-在服务所在电脑的浏览器打开 [抽卡台](http://127.0.0.1:8765/)。默认监听所有网卡，适用于可信网络。服务没有登录认证，能访问服务的用户可以查看批次、下载成品、消耗生图额度。仅供本机使用时可指定 `--host 127.0.0.1`。
+打开 [本机工作台](http://127.0.0.1:8765/)。默认监听 `0.0.0.0:8765`，可信网络可用该地址。服务没有登录认证，可访问的人可以查看素材和使用已配置的生图额度。请勿直接暴露到公网。使用单个工作进程，任务进度在内存中，批次文件保存在 `studio/runs/`。
 
-## 选卡与预览
+## 一次完整操作
 
-- 首次进入打开最近完成的批次。「历史批次」会重新扫描 `studio/runs/`。批次必须有可读的 `pack-spec.json` 和 `run-meta.json`。
-- 图层和卡池显示中文名称。将鼠标悬停在图层名称或卡池标题上即可查看槽位 ID。旧批次缺少名称时沿用「背景」「角色 · 待机」「角色 · 反应」「道具 01」「道具 02」，原文件和已有选卡不变。
-- 「适应」按批次背景的逻辑尺寸与可见区域选择整数倍率，随窗口调整。也可指定 4×、6× 或 8× 放大，拖动画布空白处平移视野。
-- 直接点候选卡，或用图层旁的双向箭头切换同槽位候选。每张卡显示质检结果、最终逻辑尺寸、颜色数和 Mixels 状态。缺图或缺少可用报告的卡无法选择。
-- 点击图层后可拖动精灵、按方向键逐像素移动，或在坐标框直接输入底部中心锚点。背景固定。眼睛按钮仅控制预览可见性。
-- 选卡和坐标按批次保存在浏览器本地。它们不会改写原始合成图或批次的默认选卡。
-
-## 重抽与导出
-
-「重抽 1 张」打开提示词编辑器，确认后调用该批次的原生图通道一次，复用 [pack_gen](../pack_gen/README.md) 的环境变量和 [pixel_core](../pixel_core/README.md) 的质检逻辑。无需重新调用规划模型。支持参考图的通道会用当前选中的待机原图派生反应状态。通过处理的新候选（含 FAIL）只追加到当前槽位，保留当前选卡。操作失败会保留已有文件与元数据。
-
-「导出定稿套图」将所有五张选中图按原始逻辑分辨率打包，包含预览时隐藏的图层。浏览器下载的同一份 ZIP 会保存在批次的 `export/`。解压即可使用 `assets/` 中的 PNG、`palette.json` 和 `manifest.json`。清单按 `draw_order` 记录叠加顺序，`position` 是画布坐标，`anchor` 是图内锚点。前景左上角由两者之差四舍六入五成双取整得到，单位为逻辑像素。来源信息中的参考图路径只用于溯源。
-
-导出文件名与清单中的键使用同一个槽位 ID。例如 `manifest.json` 中的 `slots.prop_soda_can` 对应 `assets/prop_soda_can.pixel.png`，同时保留 `label`、`kind`、`description` 及角色的 `state`。有网格档位的批次会在清单中记录 `grid_preset`。
+1. 「新建订单」可输入一句话智能拆单，或在「订单 JSON」粘贴 [样例](../pack_gen/examples/order.json)。支持增删槽位、调整尺寸、分组、状态、帧数与 Style Pack。「手动导入」可以开空单，无需密钥。「在线生成」按所选通道扣费。「优先复用」只补未命中的槽位，「只查资产库」禁止生图。智能拆单会单独消耗文本模型额度。
+2. 「开炉」后按槽显示进度及 QA 通过数。最多同时处理 2 单，含等待共 8 单。Web 单批上限为展开后 1024 槽。每单默认最多生成 40 张、查库 128 次，服务进程可设 `STUDIO_MAX_IMAGES` 与 `STUDIO_MAX_LOOKUPS`。设生图上限为 0 可禁用在线生成和重抽。更大的本地订单可用 [CLI](../pack_gen/README.md) 分批或直接运行。
+3. 「历史批次」保留旧编号、语义名和原有站位。单击卡片或图层换卡。图层可拖动、切换显隐、方向键逐像素移动或填写底部锚点坐标。选卡和位置按批次保存在浏览器本地。适应、4×、6×、8× 均为整数缩放。
+4. 选择同组多状态角色、VFX 或遮罩可播放、逐帧检查及调节 1–60 FPS。瓦片按原像素重复 3×3，显示水平及垂直接缝检查结果。接缝告警独立于基础 QA。
+5. 逐槽上传或拖入 PNG 追加候选。单文件最多 24 MiB、16,777,216 像素。「微修」锁定当前色板，B 画笔、E 橡皮、I 吸管、Ctrl/Cmd+Z 撤销，Ctrl/Cmd+Shift+Z 重做。保存执行原尺寸、透明度、色板和 Mixels 复检，并记录父候选序号和 SHA-256。失败会回滚，原候选始终保留。
+6. 「重抽 1 张」可修改当前槽位提示词，确认后使用原通道一次。新订单的角色按组锁定首张合格主图，历史批次沿用当前待机选卡。失败保留原文件和选卡。
+7. 每槽选一张 PASS。导出包含所有槽位，预览时隐藏的图层也会保留。标准 ZIP 含 `assets/<id>.pixel.png`、`palette.json` 与 `manifest.json`。菜单另有 `spritesheet.png`、`atlas.json` 和色板的图集 ZIP。`position` 表示画布上的底部锚点，减去图内 `anchor` 后按最接近的偶数处理半像素平局。导出先对图和预览做磁盘复检，再写入 `export/`，相同内容复用同一文件。
 
 ## 可选资产库
 
-配置[资产库](../asset_lib/README.md)后，候选卡池标题旁会显示「入库到资产库」。点击后，服务会先将当前选卡和站位打包到批次的 `export/` 目录，再提交这份 ZIP。入库失败时本地导出文件仍可用。普通「导出定稿套图」始终只在本地打包。
+按 [资产库文档](../asset_lib/README.md) 安装并初始化。未配置时隐藏相关入口，手动导入、微修、抽卡和导出可继续使用。资产库抽屉可以按色板指纹、视角、网格、类型检索，预览并下载 PNG 或拉入匹配的目标槽。入库提交当前选卡的标准 ZIP，失败不影响本地导出，重复入库明确提示已去重。
 
-`GET /api/library/status` 仅返回是否配置。检索接口 `GET /api/library/search` 需要 `query`、`palette`、`perspective`、`grid_preset`，可按 `kind` 筛选，`top_k` 默认 5，范围 1 到 100。入库接口 `POST /api/runs/{run_id}/commit` 与导出接口共用 `selected` 和 `positions` 请求体。服务没有登录认证，启用资产库后请仅向可信客户端开放。
+## HTTP 接口
 
-## 离线验证
+所有写请求使用同源 JSON。输入错误返回 400/422，资产库未配置返回 503，上游资产库故障返回 502。生产任务异常见轮询结果中的 `error`。
+
+| 请求 | 用法 |
+| --- | --- |
+| `GET /api/styles`、`GET /api/runs`、`GET /api/runs/{run}` | 预设与预算、批次列表、选卡数据 |
+| `POST /api/orders/plan` | 发送 `prompt`、`style_pack`、`candidates` 获取订单 |
+| `POST /api/orders`、`GET /api/jobs/{job_id}` | 提交 `order`，可附加 `provider`、`candidates`、`budget`、`import_only`、`reuse_library`、`reuse_only`、`reuse_threshold`。返回任务 ID 后轮询进度 |
+| `POST /api/runs/{run}/slots/{slot}/{action}` | `import` 传 Base64 `png`，`edit` 加原候选 `index`，`reuse` 传 `asset_id`，`reroll` 可传 `prompt` |
+| `POST /api/runs/{run}/{action}` | `export`、`atlas` 和 `commit` 共用 `selected`（槽位 ID 到候选序号）及可选 `positions` |
+| `GET /api/library/status`、`GET /api/library/search` | 查询配置或按 `query`、`palette`、`perspective`、`grid_preset`、可选 `kind` 与 `top_k` 搜索 |
+| `GET /api/library/assets/{asset_id}` | 校验 SHA-256 后返回 PNG，附加 `?download=true` 下载 |
 
 ```sh
-python3 -m unittest -v studio.pixel_core.test_pixel_core studio.pack_gen.test_pack_gen studio.gacha_web.test_gacha_web
+python3 -m unittest -v studio.gacha_web.test_gacha_web
 ```
-
-测试通过 httpx 模拟上游请求，只对临时批次执行真实的像素化、质检和导出。

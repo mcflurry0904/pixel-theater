@@ -8,16 +8,17 @@ from time import monotonic
 
 import httpx
 
-from studio.pack_gen.pipeline import elapsed, pixel_core, save_raw, write_json
-from studio.pack_gen.providers import PROVIDERS, ImageRequest
+from studio.pack_gen import inventory
+from studio.pack_gen.media import certify, sha256
+from studio.pack_gen.pipeline import elapsed, generate, lock_master, master_path, write_json
+from studio.pack_gen.providers import PROVIDERS
 from studio.pack_gen.service import PackError
-from studio.pixel_core.core import PALETTES, load_palette
+from PIL import Image
 
-from .runs import candidate, candidates, load_run, safe_file
+from .runs import candidate, candidates, load_run, pixel_file, safe_file
 
 
 _locks = {}
-_REFERENCE_DIRECTIVE = "Preserve the reference character's exact identity and outfit. Change the pose. "
 
 
 def _idle_reference(directory, spec, meta, idle_index):
@@ -66,10 +67,9 @@ def _publish(directory, stage, meta, entry):
         rollback.pop_all()
 
 
-def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | None,
-           client: httpx.Client) -> dict:
-    """Serialize one run's read/modify/write cycle in the local server."""
-    directory = directory.resolve()
+def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_id=None,
+                     client=None, prompt=None, idle_index=None):
+    """One serialization point for all append operations; originals stay immutable."""
     with _locks.setdefault(directory, Lock()):
         spec, meta = load_run(directory)
         if meta.get("status") == "running":
@@ -77,47 +77,57 @@ def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | 
         slot = next((s for s in spec["slots"] if s["id"] == slot_id), None)
         if slot is None:
             raise PackError("未知槽位")
-        if meta["provider"] not in PROVIDERS:
-            raise PackError("该批次缺少生图通道配置")
-        text = (slot["prompt"] if prompt is None else prompt).strip()
-        if not text:
-            raise PackError("提示词不能为空")
-        provider = PROVIDERS[meta["provider"]](client)
-        reference = None
-        if slot_id == spec["layout"]["reaction"] and provider.supports_reference:
-            reference = _idle_reference(directory, spec, meta, idle_index)
-            if reference and not text.startswith(_REFERENCE_DIRECTIVE):
-                text = _REFERENCE_DIRECTIVE + text
-
-        index = _next_index(directory, candidates(spec, meta), slot_id)
-        seed = (meta.get("base_seed", 42) + len(meta["candidates"])) % (2 ** 31)
-        request = ImageRequest(text, tuple(slot["logical_size"]), seed, reference)
+        number = _next_index(directory, candidates(spec, meta), slot_id)
+        entry = dict(slot=slot_id, index=number, source_type=source)
         start = monotonic()
-        try:
-            with TemporaryDirectory(dir=directory, prefix=".reroll-") as temp:
-                stage = Path(temp)
-                (stage / "raw").mkdir()
-                palette = spec["palette"]
-                if palette not in PALETTES:
-                    # Only use the original color snapshot. Never read an arbitrary
-                    # path from the prompt, the browser, or an imported spec.
-                    write_json(stage / "palette.json", spec["palette_colors"])
-                    palette = str(stage / "palette.json")
-                    load_palette(palette)
+        size = None
+        if source == "generated":
+            if meta.get("provider") not in PROVIDERS:
+                raise PackError("该批次缺少生图通道配置")
+            text = (slot["prompt"] if prompt is None else prompt).strip()
+            if not text:
+                raise PackError("提示词不能为空")
+            entry["provider"] = meta["provider"]
+            provider = PROVIDERS[meta["provider"]](client)
+            layout = spec["layout"]
+            ref = None
+            if spec.get("order_version") == 2 and spec.get("reference_mode") != "selection":
+                ref = master_path(directory, meta, layout, slot_id)
+            elif slot_id == layout["reaction"] and provider.supports_reference:
+                ref = _idle_reference(directory, spec, meta, idle_index)
+            seed = (meta.get("base_seed", 42) + len(meta["candidates"])) % 2**31
+            png = generate(provider, directory, entry, slot, text, seed, ref)
+        elif source == "edited":
+            parent = candidate(spec, meta, slot_id, index)
+            original = pixel_file(directory, parent)
+            digest = sha256(original.read_bytes())
+            if parent.get("pixel_sha256", digest) != digest:
+                raise PackError("原候选图已变动，请检查批次")
+            with Image.open(original, formats=["PNG"]) as image:
+                size = image.size
+            if any(n > bound for n, bound in zip(size, slot["logical_size"])):
+                raise PackError("原候选逻辑尺寸超出槽位范围")
+            entry.update(parent_index=index, parent_sha256=digest)
+        elif source == "library":
+            png, size = inventory.pull(spec, slot, asset_id)
+            entry["asset_id"] = asset_id
+        elif source != "imported":
+            raise PackError("未知候选来源")
+        with TemporaryDirectory(dir=directory, prefix=".candidate-") as temp:
+            stage = Path(temp)
+            (stage / "raw").mkdir()
+            certify(stage, slot, spec, entry, png, size)
+            entry["elapsed_seconds"] = elapsed(start)
+            lock_master(meta, spec["layout"], entry)
+            if meta.get("status") == "draft" and entry["qa"]["passed"]:
+                ready = {e["slot"] for e in candidates(spec, meta) if (e.get("qa") or {}).get("passed")}
+                if len(ready | {slot_id}) == len(spec["slots"]):
+                    meta["status"] = "completed"
+            _publish(directory, stage, meta, entry)
+        return entry
 
-                result = provider.generate(request)
-                generation_seconds = elapsed(start)
-                raw = save_raw(stage, f"{slot['id']}_{index:02d}", result.content)
-                entry = {
-                    "slot": slot_id, "index": index, "provider": meta["provider"],
-                    "model": result.model, "prompt": text, "requested_seed": seed,
-                    "seed": result.seed, "raw_path": raw.relative_to(stage).as_posix(),
-                    "reference_path": reference.relative_to(directory).as_posix() if reference else None,
-                    "generation_seconds": generation_seconds,
-                    **pixel_core(stage, raw, slot, palette),
-                    "elapsed_seconds": elapsed(start),
-                }
-                _publish(directory, stage, meta, entry)
-                return entry
-        except (OSError, ValueError, KeyError) as exc:
-            raise PackError("重抽失败，请检查批次文件、色板和目录写入权限") from exc
+
+def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | None,
+           client: httpx.Client) -> dict:
+    return append_candidate(directory, slot_id, "generated", client=client,
+                            prompt=prompt, idle_index=idle_index)

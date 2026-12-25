@@ -325,7 +325,7 @@ class PackTests(unittest.TestCase):
                     return httpx.Response(200, json={"data": [{"b64_json": "!"}]})
                 if mode == "not an image":
                     return httpx.Response(200, content=b"invalid", headers={"X-Model-Id": "test-model"})
-                return httpx.Response(int(mode), json={"error": {"message": "test-ark"}})
+                return httpx.Response(int(mode), json={"error": {"message": "test-ark", "code": "test-ark"}})
 
             self.args.provider = provider
             with self.subTest(provider=provider, mode=mode), self.assertRaises(PackError) as error:
@@ -340,6 +340,14 @@ class PackTests(unittest.TestCase):
             self.assertEqual(json.loads(text)["status"], "failed")
             for token in ("test-ark", "test-worker", "test-hf"):
                 self.assertNotIn(token, text)
+
+
+def load_tests(loader, tests, pattern):
+    # Keep the documented unittest module entry point as well as discovery.
+    if pattern is None:
+        from . import test_factory
+        tests.addTests(loader.loadTestsFromModule(test_factory))
+    return tests
 
 
 if __name__ == "__main__":

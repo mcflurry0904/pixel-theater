@@ -1,0 +1,231 @@
+"""Real filesystem, local ASGI routes and isolated upstream transports."""
+
+import asyncio
+import base64
+import hashlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
+
+import httpx
+from PIL import Image
+
+from studio import asset_lib
+from studio.style_pack import StylePack
+from .app import create_app
+
+
+def encoded(png):
+    return base64.b64encode(png).decode("ascii")
+
+
+def sprite(size=(8, 8), color="#101010"):
+    out = io.BytesIO()
+    Image.new("RGBA", size, color).save(out, format="PNG")
+    return out.getvalue()
+
+
+class WorkshopTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.enterContext(patch.dict(os.environ, {}, clear=True))
+        self.runs = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.calls = []
+        self.image = sprite()
+        self.slot = dict(id="icon_key", kind="icon", label="钥匙", logical_size=[8, 8], remove_bg=False)
+        self.style = {"palette": ["#101010", "#e04050"]}
+        self.order = {"style_pack": self.style, "slots": [self.slot], "candidates": 1}
+        self.reply = httpx.Response(200, json={"data": [{"b64_json": encoded(self.image)}]})
+
+        def handle(request):
+            self.calls.append(json.loads(request.content))
+            return self.reply
+
+        app = create_app(self.runs, transport=httpx.MockTransport(handle))
+        await self.enterAsyncContext(app.router.lifespan_context(app))
+        self.http = await self.enterAsyncContext(httpx.AsyncClient(
+            base_url="http://localhost", transport=httpx.ASGITransport(app=app)))
+
+    async def job(self, *, expected="completed", **kwargs):
+        response = await self.http.post("/api/orders", json={"order": self.order, **kwargs})
+        self.assertEqual(response.status_code, 202, response.text)
+        url = "/api/jobs/" + response.json()["job_id"]
+        for _ in range(300):
+            status = (await self.http.get(url)).json()
+            if status["status"] in ("completed", "failed"):
+                break
+            await asyncio.sleep(.01)
+        self.assertEqual(status["status"], expected, status)
+        if status["run_id"]:
+            self.directory = self.runs / status["run_id"]
+            self.url = "/api/runs/" + status["run_id"]
+            self.endpoint = self.url + "/slots/icon_key"
+        return status
+
+    async def upload(self, png=None, slot="icon_key"):
+        response = await self.http.post(f"{self.url}/slots/{slot}/import",
+                                        json={"png": "data:image/png;base64," + encoded(png or self.image)})
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()
+
+    async def test_local_order_upload_edit_archive_and_no_network(self):
+        styles = (await self.http.get("/api/styles")).json()
+        self.assertEqual(styles["presets"]["crisp"]["icon"], [32, 32])
+        self.assertEqual(len(styles["kinds"]), 8)
+        status = await self.job(import_only=True)
+        self.assertEqual(status["progress"][0]["total"], 0)
+        first = await self.upload()
+        pixel = self.directory / first["pixel_path"]
+        before = pixel.read_bytes()
+        self.assertEqual(first["source_type"], "imported")
+        edited = sprite(color="#e04050")
+        res = await self.http.post(self.endpoint+"/edit", json={"png": encoded(edited), "index": 1})
+        self.assertEqual(res.status_code, 200, res.text)
+        entry = res.json()
+        self.assertEqual(entry["source_type"], "edited")
+        self.assertEqual((entry["parent_index"], entry["index"]), (1, 2))
+        self.assertEqual(entry["parent_sha256"], hashlib.sha256(before).hexdigest())
+        self.assertEqual(pixel.read_bytes(), before)
+        self.assertEqual(entry["qa"], json.loads((self.directory / entry["qa_path"]).read_text()))
+        self.assertTrue(entry["qa"]["passed"])
+        self.assertEqual((await self.http.get(entry["image_url"])).content, edited)
+        for kind, name in (("export", "manifest.json"), ("atlas", "atlas.json")):
+            r = await self.http.post(self.url+"/"+kind, json={"selected": {"icon_key": 2}})
+            self.assertEqual(r.status_code, 200)
+            with ZipFile(io.BytesIO(r.content)) as z:
+                info = json.loads(z.read(name))
+                self.assertIsNone(z.testzip())
+                self.assertEqual(info["palette_id"], StylePack.parse(self.style).palette_id)
+                if kind == "export":
+                    self.assertEqual(info["slots"]["icon_key"]["source"]["parent_index"], 1)
+                else:
+                    self.assertEqual(info["frames"][0]["name"], "icon_key")
+        self.assertFalse(self.calls)
+
+    async def test_invalid_edits_are_atomic_and_cannot_requantize(self):
+        await self.job(import_only=True)
+        await self.upload()
+        logfile = self.directory / "run-meta.json"
+        before = logfile.read_bytes()
+        for png in (sprite((9, 8)), sprite(color="#102030"), sprite(color="#101010aa"),
+                    sprite(color="#10101000"), b"invalid image"):
+            result = await self.http.post(self.endpoint+"/edit", json=dict(png=encoded(png), index=1))
+            self.assertEqual(result.status_code, 400, result.text)
+            self.assertEqual(logfile.read_bytes(), before)
+        self.assertFalse(list(self.directory.rglob("icon_key_02.*")))
+
+    async def test_native_cropped_import_and_two_independent_master_groups(self):
+        self.order["slots"] = [dict(self.slot, id=person+"_"+state, kind="character",
+                                    state=state, group=person, logical_size=[64,64])
+                               for person in ("blue", "red") for state in ("idle", "jump")]
+        await self.job(import_only=True)
+        os.environ["VOLCENGINE_API_KEY"] = "test-token"
+        target = self.url + "/slots/red_jump/reroll"
+        self.assertEqual((await self.http.post(target, json={})).status_code, 400)
+        self.assertFalse(self.calls)
+        await self.upload(slot="blue_idle")
+        red = sprite((15,43), "#e04050")
+        original = await self.upload(red, "red_idle")
+        self.assertEqual(original["qa"]["logical_size"], {"width": 15, "height": 43})
+        await self.upload(slot="red_idle")
+        result = await self.http.post(target, json={"idle_index": 2})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertTrue(self.calls[0]["image"].endswith(encoded(red)))
+        self.assertEqual(result.json()["reference_sha256"], hashlib.sha256(red).hexdigest())
+        (self.directory/original["raw_path"]).write_bytes(self.image)
+        self.assertEqual((await self.http.post(target, json={})).status_code, 400)
+        self.assertEqual(len(self.calls), 1)
+
+    async def test_tile_and_frame_progress(self):
+        self.order["slots"] = [dict(self.slot, kind="tile", id="sand"),
+                               dict(self.slot, kind="vfx", id="fire", frames=2)]
+        os.environ["VOLCENGINE_API_KEY"] = "test-token"
+        status = await self.job(budget=3)
+        self.assertEqual([r["slot"] for r in status["progress"]], ["sand", "fire_001", "fire_002"])
+        self.assertTrue(all(r["done"] == r["total"] == r["passed"] == 1 for r in status["progress"]))
+        detail = (await self.http.get(self.url)).json()
+        self.assertTrue(detail["meta"]["candidates"][0]["qa"]["tile"]["seamless"])
+        self.assertIsNone(detail["spec"]["layout"]["background"])
+        self.assertEqual(len(self.calls), 3)
+
+    async def test_plan_is_text_only_and_can_be_edited(self):
+        os.environ["VOLCENGINE_API_KEY"] = "test"
+        parts = {"style": "flat", "slots": [dict(self.slot, description="simple brass key")]}
+        self.reply = httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(parts)}}]})
+        result = await self.http.post("/api/orders/plan", json={"prompt": "钥匙图标", "style_pack": "retro"})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.order = result.json()
+        self.assertEqual(self.order["slots"][0]["logical_size"], [16,16])
+        self.order["slots"][0]["logical_size"] = [18,18]
+        await self.job(import_only=True)
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(list((self.directory/"raw").iterdir()))
+
+    async def test_budget_expansion_and_extra_fields_rejected_before_requests(self):
+        for body in (dict(order=self.order, budget=0), dict(order=self.order, candidates=9),
+                     dict(order=self.order, import_onyl=True),
+                     dict(order=dict(self.order, imports=["/etc/file"])),
+                     dict(order={"slots":[dict(self.slot, frames=1024), dict(self.slot,id="key2")]}),
+                     dict(order={"slots":[dict(self.slot, frames=41)]}, candidates=1, budget=1000)):
+            result = await self.http.post("/api/orders", json=body)
+            self.assertIn(result.status_code, (400,422), result.text)
+        self.assertFalse(self.calls)
+        self.assertFalse(list(self.runs.iterdir()))
+
+    async def test_cross_origin_all_endpoints_and_upload_link(self):
+        await self.job(import_only=True)
+        for hdr in ({"Sec-Fetch-Site": "same-site"}, {"Origin": "null"}, {"Origin": "https://localhost"},
+                    {"Referer": "http://bad.test/"}, {"Sec-Fetch-Site": "cross-site"}):
+            for path in ("/api/runs", self.url, "/api/library/assets/7", "/api/jobs/missing"):
+                self.assertEqual((await self.http.get(path, headers=hdr)).status_code, 403)
+            self.assertEqual((await self.http.post(self.endpoint+"/import", json={}, headers=hdr)).status_code, 403)
+        (self.directory/"raw").rmdir()
+        (self.directory/"raw").symlink_to(self.runs)
+        r = await self.http.post(self.endpoint+"/import", json={"png": encoded(self.image)})
+        self.assertEqual(r.status_code, 400)
+        self.assertFalse(list(self.runs.glob("*.png")))
+
+    async def test_errors_do_not_reflect_secrets(self):
+        secret = "private-secret-123"
+        os.environ["VOLCENGINE_API_KEY"] = secret
+        for reply in (httpx.Response(403, json={"error": {"code": secret}}),
+                      httpx.Response(200, json={"data": [{"b64_json":encoded(self.image)}],"model":secret})):
+            self.reply = reply
+            status = await self.job(expected="failed")
+            self.assertNotIn(secret, str(status))
+            self.assertNotIn(secret, (self.directory/"run-meta.json").read_text())
+            self.assertFalse(list((self.directory/"raw").iterdir()))
+
+    async def test_asset_status_read_integrity_pull_and_filter(self):
+        await self.job(import_only=True)
+        self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
+        record = dict(asset_id=9, kind="icon", perspective="side_view", grid_preset="crisp",
+                      palette_id=StylePack.parse(self.style).palette_id, logical_w=8, logical_h=8,
+                      sha256=hashlib.sha256(self.image).hexdigest())
+        read = self.enterContext(patch.object(asset_lib, "read_asset", return_value=(record,self.image)))
+        download = await self.http.get("/api/library/assets/9?download=true")
+        self.assertIn("attachment", download.headers["content-disposition"])
+        self.assertEqual(download.content, self.image)
+        result = await self.http.post(self.endpoint+"/reuse", json={"asset_id":9})
+        self.assertEqual(result.json()["source_type"], "library")
+        self.assertTrue(result.json()["qa"]["passed"])
+        for field, value, status in (("kind","tile",400), ("palette_id","pico8",400), ("sha256","f"*64,502)):
+            read.return_value = dict(record, **{field:value}), self.image
+            r = await self.http.post(self.endpoint+"/reuse", json={"asset_id":9})
+            self.assertEqual(r.status_code, status)
+        self.assertEqual(len((await self.http.get(self.url)).json()["meta"]["candidates"]),1)
+
+    async def test_library_validation_and_service_failure_have_distinct_status(self):
+        self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
+        params = dict(query="药瓶", palette="endesga32", grid_preset="crisp", perspective="side_view")
+        url = "/api/library/search"
+        r = await self.http.get(url, params=dict(params, kind="bad"))
+        self.assertEqual(r.status_code, 400)
+        with patch.object(asset_lib, "search", side_effect=RuntimeError("private key")):
+            r = await self.http.get(url, params=params)
+            self.assertEqual(r.status_code, 502)
+            self.assertNotIn("private key", r.text)

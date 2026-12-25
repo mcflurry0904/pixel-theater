@@ -1,8 +1,12 @@
 """Immutable, content-addressed PNGs in a pre-existing S3 bucket."""
 
+import hashlib
 import os
+import re
+from contextlib import closing
 from urllib.parse import urlsplit
 
+from .archive import MAX_PNG
 from .errors import LibraryError
 
 
@@ -58,20 +62,40 @@ def _put_once(client, bucket, key, png):
     return True
 
 
+def _object_key(digest):
+    if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+        raise LibraryError("资产的 SHA-256 元数据无效")
+    return f"sha256/{digest[:2]}/{digest}.pixel.png"
+
+
+def download(path, digest):
+    if path != _object_key(digest):
+        raise LibraryError("资产路径与 SHA-256 不符")
+    endpoint, bucket, key, secret = configuration()
+    try:
+        with closing(_client(endpoint, key, secret)) as client:
+            response = client.get_object(Bucket=bucket, Key=path)
+            with closing(response["Body"]) as body:
+                png = body.read(MAX_PNG + 1)
+    except LibraryError:
+        raise
+    except Exception:
+        raise LibraryError("S3 读取失败，请检查端点、桶、凭证与读权限") from None
+    if len(png) > MAX_PNG or hashlib.sha256(png).hexdigest() != digest:
+        raise LibraryError("资产未通过 SHA-256 完整性校验")
+    return png
+
+
 def upload(assets):
     endpoint, bucket, key, secret = configuration()
     objects = {}
     for asset in assets:
-        digest = asset["sha256"]
-        path = f"sha256/{digest[:2]}/{digest}.pixel.png"
+        path = _object_key(asset["sha256"])
         asset["s3_key"] = path
         objects[path] = asset["png"]
     try:
-        client = _client(endpoint, key, secret)
-        try:
+        with closing(_client(endpoint, key, secret)) as client:
             return sum(_put_once(client, bucket, path, png) for path, png in objects.items())
-        finally:
-            client.close()
     except LibraryError:
         raise
     except Exception:

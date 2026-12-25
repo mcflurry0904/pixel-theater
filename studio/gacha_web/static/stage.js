@@ -1,6 +1,6 @@
 import {icon} from './icons.js'
 
-const $ = id => document.getElementById(id)
+import {$, pad} from './ui.js'
 const canvas = $('scene'), ctx = canvas.getContext('2d')
 const port = $('port')
 
@@ -21,33 +21,117 @@ export function stage(onChange) {
   let data, order, zoom, fitting = true, grid = false, hover = null, drag = null
   const arrows = {ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}
 
+  let mode, size, scale, timer, frames, frame, playing, groups, tiles
+  const key = slot => slot.kind+':'+(slot.group || 'default')
+  const active = () => data.slotMap.get(data.active)
+
   function load(run) {
-    data = run
-    const {draw_order,background} = run.spec.layout
-    order = draw_order.filter(id => id!==background)
-    hover = drag = null
-    fit()
+    data=run
+    const {draw_order,background}=run.spec.layout
+    order=draw_order.filter(id=>id!==background)
+    hover=drag=null
+    groups=new Map()
+    tiles=[]
+    for (const slot of run.spec.slots) {
+      if (slot.kind==='tile') tiles.push(slot)
+      if (!['character','vfx','overlay'].includes(slot.kind)) continue
+      const id=key(slot)
+      if (!groups.has(id)) groups.set(id,[])
+      groups.get(id).push(slot)
+    }
+    for (const [id,slots] of groups) if (slots.length<2) groups.delete(id)
+    for (const opt of $('mode').options) {
+      opt.disabled=opt.value==='animation' && !groups.size || opt.value==='tile' && !tiles.length
+    }
+    fitting=true
+    setMode(background?'scene':preferred())
   }
+
+  function preferred() {
+    if (active().kind==='tile') return 'tile'
+    if (groups.has(key(active()))) return 'animation'
+    return 'single'
+  }
+
+  function focus() {
+    if (mode==='scene') draw()
+    else setMode(mode==='single'?'single':preferred())
+  }
+
+  function setMode(next) {
+    mode=$('mode').value=canvas.dataset.mode=next
+    hover=drag=null
+    const scene=mode==='scene', animation=mode==='animation', tile=mode==='tile'
+    $('filmstrip').hidden=!animation
+    $('controls').hidden=$('reset').hidden=!scene
+    $('focus-slot').hidden=scene
+    if (animation && !groups.has(key(active()))) data.active=groups.values().next().value[0].id
+    if (tile && active().kind!=='tile') data.active=tiles[0].id
+    frames=animation?groups.get(key(active())):[active()]
+    frame=frames.indexOf(active())
+    $('frame').max=frames.length
+    size=scene?data.size:[0,1].map(axis=>{
+      const dimensions=frames.map(s=>data.picks[s.id]?.img)
+      if (tile && dimensions[0]) return 3*(axis?dimensions[0].naturalHeight:dimensions[0].naturalWidth)
+      return Math.max(...frames.map(s=>s.logical_size[axis]))*(tile?3:1)
+    })
+    $('size').textContent=size.join(' × ')
+    const entry=data.picks[data.active]
+    const seam=entry?.qa.tile?.seamless
+    $('mode-note').textContent=scene?'拖拽图层 · 方向键微调':animation?'逐帧循环':
+      tile?'3 × 3 平铺'+(seam===undefined?'':seam?' · 接缝通过':' · 接缝警告'):'单图预览'
+    $('mode-note').classList.toggle('error',tile && seam===false)
+    updateTimer(animation)
+    if (fitting) fit()
+    else resize(zoom)
+  }
+  $('mode').onchange=()=>{setMode($('mode').value);onChange(true)}
+
+  function step(index) {
+    frame=(index+frames.length)%frames.length
+    draw()
+  }
+  function updateTimer(next) {
+    clearInterval(timer)
+    playing=next
+    $('play').innerHTML=icon(playing?'pause':'play')
+    $('play').setAttribute('aria-pressed',playing)
+    const fps=Math.max(1,Math.min(60,Math.round(Number($('fps').value))||6))
+    $('fps').value=fps
+    if (playing) timer=setInterval(()=>{
+      if (!document.hidden && !document.querySelector('dialog[open]')) step(frame+1)
+    },1000/fps)
+  }
+  $('fps').onchange=()=>updateTimer(playing)
+  $('play').onclick=()=>updateTimer(!playing)
+  $('prev').onclick=()=>{updateTimer(false);step(frame-1)}
+  $('next').onclick=()=>{updateTimer(false);step(frame+1)}
+  $('frame').oninput=e=>{updateTimer(false);step(Number(e.target.value)-1)}
 
   function fit() {
-    const [w,h] = data.size
-    // Ignore scrollbars from a previous, larger zoom when fitting the canvas.
-    const limit = Math.floor(Math.min(port.offsetWidth / w, port.offsetHeight / h))
-    scale(Math.max(1,Math.min(8,limit)),true)
+    const [w,h]=size
+    const limit=Math.floor(Math.min(port.offsetWidth/w,port.offsetHeight/h))
+    resize(Math.max(1,Math.min(32,limit)),true)
   }
 
-  function scale(next,auto=false) {
-    fitting = auto
-    zoom = next
+  function resize(next,auto=false) {
+    fitting=auto
+    zoom=next
     document.querySelectorAll('[data-zoom]').forEach(btn =>
       btn.setAttribute('aria-pressed', !fitting && Number(btn.dataset.zoom)===zoom))
     $('fit').setAttribute('aria-pressed',fitting)
-    $('fit').textContent = fitting ? `适应 ${zoom}×` : '适应'
-    canvas.width = data.size[0] * zoom
-    canvas.height = data.size[1] * zoom
-    ctx.imageSmoothingEnabled = false
-    port.scrollLeft = (canvas.width-port.clientWidth)/2
-    port.scrollTop = (canvas.height-port.clientHeight)/2
+    $('fit').textContent=fitting?'适应 '+zoom+'×':'适应'
+    const [w,h]=size
+    // Large sheets can exceed browser backing-store limits. Keep those at
+    // logical resolution and use integer pixelated CSS magnification.
+    scale=Math.max(w,h)*zoom>4096?1:zoom
+    canvas.width=w*scale
+    canvas.height=h*scale
+    canvas.style.width=w*zoom+'px'
+    canvas.style.height=h*zoom+'px'
+    ctx.imageSmoothingEnabled=false
+    port.scrollLeft=(w*zoom-port.clientWidth)/2
+    port.scrollTop=(h*zoom-port.clientHeight)/2
     draw()
   }
 
@@ -63,24 +147,49 @@ export function stage(onChange) {
   function draw() {
     if (!data) return
     ctx.clearRect(0,0,canvas.width,canvas.height)
+    if (mode==='scene') drawScene()
+    else drawFrame()
+    if (grid && scale>1) {
+      ctx.fillStyle = '#090e1c42'
+      for (let x=0; x<canvas.width; x+=scale) ctx.fillRect(x,0,1,canvas.height)
+      for (let y=0; y<canvas.height; y+=scale) ctx.fillRect(0,y,canvas.width,1)
+    }
+  }
+
+  function drawFrame() {
+    const slot=frames[frame], entry=data.picks[slot.id]
+    canvas.dataset.frame=String(frame+1)
+    $('frame').value=frame+1
+    $('counter').textContent=pad(frame+1)+' / '+pad(frames.length)
+    $('focus-slot').textContent=slot.label+' · '+(entry?'#'+pad(entry.index):'待导入')
+    if (!entry?.img) return
+    const img=entry.img, w=img.naturalWidth, h=img.naturalHeight
+    if (mode==='tile') {
+      for (let x=0;x<3;x++) for (let y=0;y<3;y++)
+        ctx.drawImage(img,x*w*scale,y*h*scale,w*scale,h*scale)
+    } else {
+      // Never recenter untrimmed VFX by visible bounds: that erases motion.
+      const a=mode==='animation' && slot.kind==='character' && entry.qa.anchor
+      const x=rounded(a?size[0]/2-a.x:(size[0]-w)/2)
+      const y=rounded(a?size[1]-a.y:(size[1]-h)/2)
+      ctx.drawImage(img,x*scale,y*scale,w*scale,h*scale)
+    }
+  }
+
+  function drawScene() {
     const {background} = data.spec.layout
     const bg = data.picks[background]
     if (bg?.img && !data.hidden.has(background)) ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
     for (const id of order) {
       const s = sprite(id)
-      if (s) ctx.drawImage(s.img,s.x*zoom,s.y*zoom,s.w*zoom,s.h*zoom)
-    }
-    if (grid) {
-      ctx.fillStyle = '#090e1c42'
-      for (let x=0; x<canvas.width; x+=zoom) ctx.fillRect(x,0,1,canvas.height)
-      for (let y=0; y<canvas.height; y+=zoom) ctx.fillRect(0,y,canvas.width,1)
+      if (s) ctx.drawImage(s.img,s.x*scale,s.y*scale,s.w*scale,s.h*scale)
     }
     const s = hover && sprite(hover)
     if (s) {
       ctx.fillStyle = '#74ffcb'
       for (const dx of [0,1]) for (const dy of [0,1]) {
-        const x = (s.x + dx*s.w)*zoom + (dx ? 3 : -3)
-        const y = (s.y + dy*s.h)*zoom + (dy ? 3 : -3)
+        const x = (s.x + dx*s.w)*scale + (dx ? 3 : -3)
+        const y = (s.y + dy*s.h)*scale + (dy ? 3 : -3)
         ctx.fillRect(x,y,dx ? -9 : 9,dy ? -2 : 2)
         ctx.fillRect(x,y,dx ? -2 : 2,dy ? -9 : 9)
       }
@@ -111,6 +220,7 @@ export function stage(onChange) {
     return [Math.floor((e.clientX-rect.left)/zoom),Math.floor((e.clientY-rect.top)/zoom)]
   }
   function hit(x,y) {
+    if (mode!=='scene') return
     return order.slice().reverse().find(id => {
       const s = sprite(id)
       return s && x>=s.x && y>=s.y && x<s.x+s.w && y<s.y+s.h
@@ -157,8 +267,8 @@ export function stage(onChange) {
     if (!drag && hover) {hover=null;draw()}
   })
   document.addEventListener('keydown', e => {
-    if (!data || !arrows[e.key] || !data.positions[data.active] || $('roll').open ||
-        !$('run-list').hidden || ['INPUT','TEXTAREA'].includes(e.target.tagName)) return
+    if (!data || mode!=='scene' || !Object.hasOwn(arrows,e.key) || !data.positions[data.active] || document.querySelector('dialog[open]') ||
+        !$('run-list').hidden || ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName)) return
     e.preventDefault()
     const [dx,dy] = arrows[e.key]
     const point = data.positions[data.active]
@@ -189,7 +299,7 @@ export function stage(onChange) {
     draw()
   }
   document.querySelectorAll('[data-zoom]').forEach(btn =>
-    btn.onclick = () => scale(Number(btn.dataset.zoom)))
+    btn.onclick = () => resize(Number(btn.dataset.zoom)))
   $('expand').onclick = async () => {
     if (document.fullscreenElement) await document.exitFullscreen()
     else await $('stage').requestFullscreen()
@@ -198,7 +308,7 @@ export function stage(onChange) {
     $('expand').title = document.fullscreenElement ? '退出全屏' : '展开舞台'
     $('expand').innerHTML = icon(document.fullscreenElement ? 'shrink' : 'expand')
     if (fitting) fit()
-    else scale(zoom)
+    else resize(zoom)
   })
-  return {load, draw}
+  return {load, draw, focus}
 }

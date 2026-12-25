@@ -28,7 +28,7 @@ h3 {font-size:14px;font-weight:600}
 .appbar>.wrap {height:70px;gap:14px}
 .brand {display:flex;align-items:center;font-size:21px;gap:11px;letter-spacing:.045em;font-weight:800}
 .product {border-left:1px solid #3a3e4b;padding-left:18px;margin-left:4px;color:#bdc6d7;font-size:15px;font-weight:500}
-.history-wrap {margin-left:auto;position:relative}
+.history-wrap,.export-wrap {position:relative}
 .primary,#history,.button {height:38px;font-size:14px;padding:0 16px;font-weight:550}
 #history,.button {border-color:#363e4e;background:#1e232f;color:#d8dfe9}
 #history svg:last-child {width:15px;margin-left:3px}
@@ -87,7 +87,7 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
 .layer-head {border-bottom:1px solid var(--stroke);justify-content:space-between}
 .text-btn,.reroll {color:#aeb9ca;font-size:12px;gap:5px}
 .text-btn svg,.reroll svg {width:15px;height:15px}
-#layer-list {flex:1;display:grid;grid-template-rows:repeat(5,1fr);padding:12px;gap:6px}
+#layer-list {flex:1;display:grid;min-height:0;contain:size;overflow:auto;grid-auto-rows:minmax(56px,84px);align-content:start;padding:12px;gap:6px}
 .layer {border-radius:8px;border:1px solid transparent;gap:2px;padding:7px 8px 7px 10px;min-height:50px;min-width:0}
 .layer.active {border-color:#387663;background:#1c3532}
 .layer:not(.active):hover {background:#212632}
@@ -121,18 +121,18 @@ h1 {font-weight:650;font-size:17px;letter-spacing:.02em;overflow:hidden;white-sp
 #count {font:12px var(--mono);border-radius:5px;color:#abb7cb;background:#242936;padding:3px 7px}
 .pool-status {gap:6px;color:#a4afc1;margin-left:auto;font-size:13px}
 .pool-status svg {color:var(--green);width:16px;height:16px}
-#deck {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px;align-items:start}
+#deck {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(232px,100%),1fr));gap:16px;align-items:start}
 .slot-head {gap:7px;height:30px;margin-bottom:11px}
 .slot-head>svg {color:#a7b2c9;width:16px}
-.reroll {margin-left:auto;padding:5px 7px;background:#1c202b;border:1px solid #313746;border-radius:6px}
+.reroll {padding:5px 7px;background:#1c202b;border:1px solid #313746;border-radius:6px}
 .reroll svg {color:#b8c5da}
 .reroll:hover {border-color:#427864;background:#1c322f}
-.card {display:block;text-align:left;width:100%;border:1px solid #303747;border-radius:10px;background:var(--panel);margin-bottom:14px;overflow:hidden;position:relative}
+.card {display:block;text-align:left;width:100%;border:1px solid #303747;border-radius:10px;background:var(--panel);overflow:hidden;position:relative}
 .card:hover {border-color:#72819c}
 .card[aria-pressed=true] {border-color:var(--mint);box-shadow:0 0 0 1px var(--mint)}
 .art {height:154px}
 .art img {flex-shrink:0}
-.art img.bg,.layer-thumb img.bg {width:100%;height:100%;object-fit:cover}
+.art img.bg,.layer-thumb img.bg {width:100%;height:100%;object-fit:contain}
 .badge,.picked {position:absolute;top:10px;border-radius:5px;display:flex;align-items:center;justify-content:center}
 .badge {left:10px;color:#d2d8e5;font:600 12px var(--mono);padding:4px 7px;background:#0b101be6;border:1px solid #ffffff21}
 .picked {right:10px;width:22px;height:22px;background:#11172099;border:1px solid #8291a9}
@@ -180,7 +180,6 @@ dialog .actions {justify-content:flex-end}
   .art {height:134px}
 }
 @media(max-width:1030px) {
-  #deck {grid-template-columns:repeat(3,minmax(0,1fr))}
   .workspace {grid-template-columns:minmax(0,1fr) 235px;gap:12px}
   .live {display:none}
   .wrap {width:calc(100% - 28px)}
@@ -188,10 +187,11 @@ dialog .actions {justify-content:flex-end}
   .layer .choose {gap:8px}
 }
 @media(max-width:930px) {
-  .workspace {grid-template-columns:1fr}
+  .workspace {grid-template-columns:minmax(0,1fr)}
   .layers {display:grid;grid-template-columns:1fr auto}
   .layer-head {grid-column:1/-1;height:42px}
-  #layer-list {grid-template-rows:auto;grid-template-columns:repeat(5,minmax(0,1fr))}
+  #layer-list {display:flex;contain:none;min-width:0}
+  .layer {flex:0 0 115px}
   .layer {position:relative}
   .layer .choose {flex-direction:column;gap:4px;text-align:center;max-width:100%}
   .layer .name {font-size:12px}
@@ -223,13 +223,13 @@ dialog .actions {justify-content:flex-end}
   .layers {display:block}
   .layer-thumb {width:40px;height:40px}
   .layer-tools {position:static;flex-direction:row;gap:2px}
-  .layer {flex-direction:column;justify-content:space-around;padding:4px 0}
+  .layer {flex:0 0 78px;flex-direction:column;justify-content:space-around;padding:4px 0}
   .layer .name {font-size:11px}
   .inspector {display:flex;align-items:center;max-width:none;justify-content:space-between;border-top:1px solid var(--stroke)}
   .xy {grid-template-columns:1fr 1fr;max-width:65%;margin:0}
   .xy input {height:32px}
   .unit {display:none}
-  #deck {grid-template-columns:repeat(2,minmax(0,1fr))}
+  #deck {grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
   .stats {gap:7px}
   .stats small {margin-left:0}
   .slot-head h3 {font-size:12px}

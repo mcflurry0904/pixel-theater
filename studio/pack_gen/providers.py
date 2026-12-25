@@ -2,6 +2,7 @@
 
 import base64
 import os
+import math
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,9 +19,20 @@ class ImageRequest:
     seed: int
     reference: Path | None = None
 
-    @property
-    def landscape(self):
-        return self.logical_size[0] > self.logical_size[1]
+    def render_size(self, long_edge=1024):
+        w, h = self.logical_size
+        if w == h:
+            return (768, 768) if long_edge == 1024 else (2048, 2048)
+        ratio = max(w, h) / min(w, h)
+        if ratio > 4:
+            raise PackError("生图宽高比超出 1:4 至 4:1，请按帧或分块下单")
+        ark = long_edge == 2560
+        if ark:
+            long_edge = max(long_edge, math.ceil(math.sqrt(3686400 * ratio) / 8) * 8)
+        short = round(long_edge / ratio / 8) * 8
+        if ark:
+            short = max(short, math.ceil(3686400 / long_edge / 8) * 8)
+        return (long_edge, short) if w > h else (short, long_edge)
 
 
 @dataclass(frozen=True)
@@ -28,6 +40,14 @@ class GeneratedImage:
     content: bytes
     model: str
     seed: int | None
+
+
+def checked_result(content, model, seed, token):
+    # Treat upstream metadata as untrusted, including successful responses.
+    if (not isinstance(model, str) or not model or len(model) > 256 or not model.isprintable()
+            or (token and token in model) or (seed is not None and type(seed) is not int)):
+        raise PackError("生图通道返回无效模型或种子信息")
+    return GeneratedImage(content, model, seed)
 
 
 class ImageProvider(ABC):
@@ -48,7 +68,7 @@ class HuggingFace(ImageProvider):
         self.model = "black-forest-labs/FLUX.1-schnell"
 
     def generate(self, request):
-        width, height = (1024, 576) if request.landscape else (768, 768)
+        width, height = request.render_size()
         # HF Inference Providers maps FLUX.1-schnell to fal-ai/flux/schnell.
         url = "https://router.huggingface.co/fal-ai/fal-ai/flux/schnell"
         response = post(self.client, "hf", url, self.token, {
@@ -62,7 +82,7 @@ class HuggingFace(ImageProvider):
             if mime not in ("data:image/png;base64", "data:image/jpeg;base64"):
                 raise ValueError
             content = base64.b64decode(encoded, validate=True)
-            return GeneratedImage(content, self.model, data.get("seed", request.seed))
+            return checked_result(content, self.model, data.get("seed", request.seed), self.token)
         except (KeyError, ValueError, IndexError, AttributeError, TypeError):
             raise PackError("hf 未返回有效的同步图片数据") from None
 
@@ -79,7 +99,7 @@ class Volcengine(ImageProvider):
         # Seedream 4.x has no controllable seed. Do not claim one in provenance.
         body = {
             "model": self.model, "prompt": request.prompt,
-            "size": "2560x1440" if request.landscape else "2048x2048",
+            "size": "x".join(map(str, request.render_size(2560))),
             "sequential_image_generation": "disabled",
             "response_format": "b64_json", "watermark": False,
         }
@@ -92,7 +112,7 @@ class Volcengine(ImageProvider):
             data = response.json()
             item = data["data"][0]
             content = base64.b64decode(item["b64_json"], validate=True)
-            return GeneratedImage(content, data.get("model") or self.model, item.get("seed"))
+            return checked_result(content, data.get("model") or self.model, item.get("seed"), self.token)
         except (ValueError, KeyError, IndexError, TypeError):
             raise PackError("volc 未返回有效的 b64_json 图片，请检查方舟生图模型权限与内容审核") from None
 
@@ -113,7 +133,7 @@ class Colab(ImageProvider):
             raise PackError("COLAB_WEBHOOK_URL 需要 HTTPS，回环地址允许本地 HTTP")
 
     def generate(self, request):
-        width, height = (1024, 576) if request.landscape else (768, 768)
+        width, height = request.render_size()
         body = {"prompt": request.prompt, "width": width, "height": height, "seed": request.seed}
         if request.reference:
             body["reference_b64"] = base64.b64encode(request.reference.read_bytes()).decode("ascii")
@@ -121,7 +141,7 @@ class Colab(ImageProvider):
         model = response.headers.get("X-Model-Id") or os.getenv("COLAB_MODEL")
         if not model:
             raise PackError("colab 缺少 X-Model-Id 响应头，请使用配套脚本或指定 COLAB_MODEL")
-        return GeneratedImage(response.content, model, request.seed)
+        return checked_result(response.content, model, request.seed, self.token)
 
 
 PROVIDERS = {"hf": HuggingFace, "volc": Volcengine, "colab": Colab}
