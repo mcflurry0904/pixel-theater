@@ -1,0 +1,189 @@
+"""Offline contract tests. Mock HTTP only here, never in the production registry."""
+
+import base64
+import io
+import json
+import os
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import httpx
+import numpy as np
+from PIL import Image
+
+from .pipeline import STUDIO, run
+from .planner import plan
+from .providers import PROVIDERS, ImageRequest
+from .service import PackError
+
+PARTS = {
+    "style": "warm highlights", "background": "office", "appearance": "clerk in rust tie",
+    "idle": "standing", "reaction": "jumps", "props": ["cup", "telephone"],
+}
+EXAMPLES = STUDIO / "pixel_core" / "examples"
+
+
+def planning_response(parts=PARTS):
+    return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(parts)}}]})
+
+
+def encoded(blob):
+    return base64.b64encode(blob).decode("ascii")
+
+
+class PackTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {
+            "VOLCENGINE_API_KEY": "test-ark", "HF_TOKEN_FOR_CODEX": "test-hf",
+            "COLAB_WEBHOOK_URL": "https://example.test/generate", "COLAB_WEBHOOK_TOKEN": "test-worker",
+        }, clear=True))
+        self.enterContext(redirect_stdout(io.StringIO()))
+        self.folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.args = SimpleNamespace(provider="volc", prompt="office", candidates=2, seed=42,
+                                    perspective="side_view", palette="endesga32")
+        self.png = (EXAMPLES / "robot.png").read_bytes()
+
+    def client(self, handler):
+        return self.enterContext(httpx.Client(transport=httpx.MockTransport(handler)))
+
+    def test_locked_plan_custom_palette_and_real_pixel_core(self):
+        custom = self.folder / "my_colors.json"
+        custom.write_text('["000000", "#ffffff", "#66AAFF"]')
+        self.args.palette = str(custom)
+        self.args.perspective = "top_down"
+        calls = []
+        os.environ["VOLCENGINE_PLANNER_MODEL"] = "test-plan"
+        os.environ["VOLCENGINE_IMAGE_MODEL"] = "test-image"
+
+        def handle(req):
+            body = json.loads(req.content)
+            self.assertEqual(req.headers["Authorization"], "Bearer test-ark")
+            if req.url.path.endswith("/chat/completions"):
+                self.assertEqual(body["model"], "test-plan")
+                return planning_response(dict(PARTS, candidates=99, perspective="side_view", slots=[]))
+            self.assertEqual(req.url.path, "/api/v3/images/generations")
+            self.assertEqual(body["model"], "test-image")
+            calls.append(body)
+            raw = (EXAMPLES / "lighthouse.jpg").read_bytes() if len(calls) <= 2 else self.png
+            return httpx.Response(200, json={"data": [{"b64_json": encoded(raw)}]})
+
+        directory = run(self.args, self.client(handle), self.folder)
+        self.assertEqual(len(calls), 10)
+        spec = json.loads((directory / "pack-spec.json").read_text())
+        self.assertEqual([s["logical_size"] for s in spec["slots"]],
+                         [[160, 90], [32, 32], [32, 32], [16, 16], [16, 16]])
+        self.assertEqual(json.loads((directory / "palette.json").read_text()), spec["palette_colors"])
+        for i, body in enumerate(calls):
+            self.assertIn("top-down", body["prompt"])
+            self.assertEqual("image" in body, i in (4, 5))
+            if i in (4, 5):
+                self.assertEqual(body["image"], "data:image/png;base64," + encoded(self.png))
+            if 2 <= i < 6:
+                self.assertIn(PARTS["appearance"], body["prompt"])
+        meta = json.loads((directory / "run-meta.json").read_text())
+        self.assertEqual(meta["status"], "completed")
+        self.assertEqual(len(meta["selected"]), 5)
+        self.assertTrue(all(name.endswith("_01.pixel.png") for name in meta["selected"].values()))
+        for entry in meta["candidates"]:
+            qa = json.loads((directory / entry["qa_path"]).read_text())
+            self.assertEqual(qa, entry["qa"])
+            self.assertTrue(qa["passed"])
+            self.assertEqual(qa["palette"], "palette.json")
+            with Image.open(directory / entry["pixel_path"]) as pixel:
+                if entry["slot"] == "background":
+                    self.assertEqual(pixel.size, (160, 90))
+                    self.assertEqual(pixel.getchannel("A").getextrema(), (255, 255))
+                else:
+                    self.assertEqual(pixel.getchannel("A").getbbox(), (0, 0, *pixel.size))
+                    self.assertEqual(pixel.getchannel("A").getextrema(), (0, 255))
+        with Image.open(directory / meta["composite_path"]) as preview:
+            self.assertEqual(preview.size, (1280, 720))
+            pixels = np.asarray(preview)
+            np.testing.assert_array_equal(pixels, pixels[::8, ::8].repeat(8, 0).repeat(8, 1))
+
+    def test_first_qualified_candidate_and_missing_slot(self):
+        def handle(req):
+            if req.url.path.endswith("/chat/completions"):
+                return planning_response()
+            return httpx.Response(200, content=self.png, headers={"X-Model-Id": "test-model"})
+
+        def checks(directory, raw, slot, palette):
+            passed = raw.stem.endswith("_02") and slot["id"] != "prop_1"
+            return {"qa": {"passed": passed}, "pixel_path": raw.name}
+
+        self.args.provider = "colab"
+        with patch("studio.pack_gen.pipeline.pixel_core", checks):
+            with self.assertRaisesRegex(PackError, "prop_1"):
+                run(self.args, self.client(handle), self.folder)
+        directory = next(self.folder.iterdir())
+        meta = json.loads((directory / "run-meta.json").read_text())
+        self.assertEqual(meta["status"], "failed")
+        self.assertEqual(len(meta["candidates"]), 10)
+        for item in meta["candidates"][4:6]:
+            self.assertEqual(item["reference_path"], "raw/character_idle_02.png")
+        self.assertFalse((directory / "composite_preview8x.png").exists())
+
+    def test_reject_invalid_plans(self):
+        for changes in ({"props": []}, {"style": 1}, {"props": ["cup", "cup"]}, {"idle": ""}):
+            with self.assertRaises(PackError):
+                plan(self.client(lambda r: planning_response(dict(PARTS, **changes))),
+                     "idea", "side_view", "pico8", [], 1)
+
+    def test_hf_and_colab_requests(self):
+        def handle(req):
+            body = json.loads(req.content)
+            self.assertEqual(body["seed"], 721)
+            if req.url.host == "router.huggingface.co":
+                self.assertEqual(req.headers["Authorization"], "Bearer test-hf")
+                self.assertEqual(body["image_size"], {"width": 1024, "height": 576})
+                return httpx.Response(200, json={"images": [{"url": "data:image/png;base64," + encoded(self.png)}]})
+            self.assertEqual(req.headers["Authorization"], "Bearer test-worker")
+            self.assertEqual(body["reference_b64"], encoded(self.png))
+            return httpx.Response(200, content=self.png, headers={"X-Model-Id": "test-model"})
+
+        client = self.client(handle)
+        for name in ("hf", "colab"):
+            provider = PROVIDERS[name](client)
+            ref = EXAMPLES / "robot.png" if provider.supports_reference else None
+            result = provider.generate(ImageRequest("pixel art", (160, 90), 721, ref))
+            self.assertEqual(result.content, self.png)
+            self.assertEqual(result.seed, 721)
+
+    def test_no_fallback_or_token_leak_on_failure(self):
+        for provider, mode in (("volc", "403"), ("hf", "401"), ("colab", "timeout"),
+                               ("volc", "bad base64"), ("colab", "not an image")):
+            requests = []
+
+            def handle(req):
+                requests.append(req.url.host)
+                if req.url.path.endswith("/chat/completions"):
+                    return planning_response()
+                if mode == "timeout":
+                    raise httpx.ReadTimeout("test-worker")
+                if mode == "bad base64":
+                    return httpx.Response(200, json={"data": [{"b64_json": "!"}]})
+                if mode == "not an image":
+                    return httpx.Response(200, content=b"invalid", headers={"X-Model-Id": "test-model"})
+                return httpx.Response(int(mode), json={"error": {"message": "test-ark"}})
+
+            self.args.provider = provider
+            with self.subTest(provider=provider, mode=mode), self.assertRaises(PackError) as error:
+                run(self.args, self.client(handle), self.folder / mode)
+            if mode == "403":
+                self.assertIn("生图模型", str(error.exception))
+            self.assertEqual(len(requests), 2)
+            directory = next((self.folder / mode).iterdir())
+            self.assertFalse(list((directory / "raw").iterdir()))
+            self.assertFalse((directory / "composite_preview8x.png").exists())
+            text = (directory / "run-meta.json").read_text()
+            self.assertEqual(json.loads(text)["status"], "failed")
+            for token in ("test-ark", "test-worker", "test-hf"):
+                self.assertNotIn(token, text)
+
+
+if __name__ == "__main__":
+    unittest.main()

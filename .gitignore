@@ -32,3 +32,6 @@ coverage/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+
+# Local generated packs and run metadata
+/studio/runs/
