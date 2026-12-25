@@ -49,7 +49,9 @@ def pixel_core(directory, raw, slot, palette):
         "--width", str(w), "--height", str(h), "--palette", palette,
     ]
     if slot["kind"] != "background":
-        command.extend(["--remove-bg", "--trim"])
+        # The sprite prompts require white mattes and dark outlines. Include
+        # pale, border-connected contact shadows so they don't shift the feet.
+        command.extend(["--remove-bg", "--bg-tolerance", "64", "--trim"])
     proc = subprocess.run(command, cwd=STUDIO.parent, capture_output=True, text=True)
     prefix = Path("candidates") / raw.stem
     qa_path = prefix.with_suffix(".qa.json")
@@ -68,13 +70,20 @@ def composite(directory, selected):
     """Show both poses at the same scale, keeping all four sprites on one baseline."""
     with Image.open(directory / selected["background"]["pixel_path"]) as image:
         scene = image.convert("RGBA")
-    for i, key in enumerate(("prop_1", "character_idle", "character_reaction", "prop_2"), 1):
+    # Keep a full 48 logical pixels between the poses on the 160px background.
+    layout = (("prop_1", 0.1), ("character_idle", 0.35),
+              ("character_reaction", 0.65), ("prop_2", 0.9))
+    for key, fraction in layout:
         entry = selected[key]
         anchor = entry["qa"]["anchor"]
-        x = round(scene.width * i / 5 - anchor["x"])
+        x = round(scene.width * fraction - anchor["x"])
         y = round(scene.height * 0.88 - anchor["y"])
         with Image.open(directory / entry["pixel_path"]) as sprite:
-            scene.alpha_composite(sprite, dest=(x, y))
+            left, top = max(0, -x), max(0, -y)
+            right, bottom = min(sprite.width, scene.width - x), min(sprite.height, scene.height - y)
+            if left < right and top < bottom:
+                scene.alpha_composite(sprite, dest=(x + left, y + top),
+                                      source=(left, top, right, bottom))
     preview = scene.resize((scene.width * SCALE, scene.height * SCALE), Image.Resampling.NEAREST)
     preview.save(directory / "composite_preview8x.png")
 

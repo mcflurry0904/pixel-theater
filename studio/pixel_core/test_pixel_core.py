@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw
 
-from .core import grid_size, inspect_output, load_palette, normalize
+from .core import grid_size, inspect_output, load_palette, normalize, uneven_runs
 
 
 def preview(image):
@@ -43,6 +43,57 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(np.count_nonzero(np.asarray(result)[:, :, 3]), 30)
             report = inspect_output(result, preview(result), palette)
             self.assertEqual(report["anchor"], dict(zip(("x", "y"), anchor)))
+
+    def test_four_pixel_white_halo_preserves_enclosed_highlight(self):
+        white, halo, ink = (255, 255, 255), (202, 200, 211), (29, 43, 83)
+        source = Image.new("RGB", (48, 48), white)
+        draw = ImageDraw.Draw(source)
+        draw.rectangle((8, 8, 39, 39), fill=halo)
+        draw.rectangle((12, 12, 35, 35), fill=ink)
+        draw.rectangle((13, 13, 17, 17), fill=white)
+        result = normalize(source, source.size, [white, halo, ink], remove_bg=True)
+        expected = np.zeros((48, 48, 4), dtype=np.uint8)
+        expected[12:36, 12:36] = (*ink, 255)
+        expected[13:18, 13:18] = (*white, 255)
+        np.testing.assert_array_equal(np.asarray(result), expected)
+
+    def test_retained_edge_unmixed_before_quantization(self):
+        ink, blend = (15, 15, 55), (87, 87, 115)  # 70% ink on white
+        source = Image.new("RGBA", (16, 16), "white")
+        draw = ImageDraw.Draw(source)
+        draw.rectangle((3, 3, 12, 12), fill=(*blend, 191))
+        draw.rectangle((4, 4, 11, 11), fill=ink)
+        result = normalize(source, source.size, [ink, blend], remove_bg=True, trim=True)
+        self.assertEqual(result.size, (10, 10))
+        self.assertEqual(result.getcolors(), [(100, (*ink, 255))])
+
+    def test_four_pixel_halo_on_diagonal_edges(self):
+        white, halo, ink = (255, 255, 255), (198, 198, 198), (34, 28, 57)
+        source = Image.new("RGB", (80, 80), white)
+        draw = ImageDraw.Draw(source)
+        draw.ellipse((8, 8, 71, 71), fill=halo)
+        draw.ellipse((12, 12, 67, 67), fill=ink)
+        original_ink = np.all(np.asarray(source) == ink, axis=2)
+        result = normalize(source, source.size, [white, halo, ink], remove_bg=True)
+        np.testing.assert_array_equal(np.asarray(result)[:, :, 3] == 255, original_ink)
+
+    def test_failed_overwrite_invalidates_old_qa(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            source = Path(tmp) / "sprite.png"
+            Image.new("RGB", (8, 8), "black").save(source)
+            cmd = [sys.executable, "-m", "studio.pixel_core", str(source)]
+            report = source.with_suffix(".qa.json")
+            for target in (".pixel.png", ".preview8x.png"):
+                with self.subTest(target=target):
+                    subprocess.run(cmd, check=True, capture_output=True)
+                    self.assertTrue(json.loads(report.read_text())["passed"])
+                    blocked = source.with_suffix(target)
+                    blocked.unlink()
+                    blocked.mkdir()
+                    failure = subprocess.run(cmd, capture_output=True)
+                    self.assertNotEqual(failure.returncode, 0)
+                    self.assertFalse(report.exists())
+                    blocked.rmdir()
 
     def test_invalid_palette(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -114,6 +165,40 @@ class QualityTests(unittest.TestCase):
             report = inspect_output(image, preview(image), self.palette)
             self.assertEqual(report["mixels_warning"], warning)
             self.assertNotEqual(report["passed"], warning)
+
+    def test_local_mixels_and_uniform_grids_via_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "patches.png"
+            for scales in ((1, 2, 3), (1, 1, 1), (2, 2, 2), (3, 3, 3)):
+                with self.subTest(scales=scales):
+                    image = Image.new("RGBA", (48, 24), "#1d2b53")
+                    draw = ImageDraw.Draw(image)
+                    for (x, y), pitch in zip(((1, 3), (18, 8), (34, 1)), scales):
+                        for row in range(4):
+                            for col in range(4):
+                                left, top = x + col * pitch, y + row * pitch
+                                draw.rectangle((left, top, left + pitch - 1, top + pitch - 1),
+                                               fill="white" if (row + col) % 2 else "black")
+                    pixels = np.asarray(image)
+                    self.assertFalse(uneven_runs(pixels) or uneven_runs(pixels.swapaxes(0, 1)))
+                    image.save(path)
+                    proc = subprocess.run([sys.executable, "-m", "studio.pixel_core", str(path),
+                                           "--max-side", "48"], capture_output=True)
+                    report = json.loads(path.with_suffix(".qa.json").read_text())
+                    mixed = len(set(scales)) > 1
+                    self.assertEqual(report["mixels_warning"], mixed)
+                    self.assertEqual(report["passed"], not mixed)
+                    self.assertEqual(proc.returncode, 1 if mixed else 0)
+
+    def test_separated_mixed_cells_on_common_background(self):
+        image = Image.new("RGBA", (32, 32), "white")
+        draw = ImageDraw.Draw(image)
+        for i in (1, 2, 3):
+            x = 6 * i
+            draw.rectangle((x, x, x + i - 1, x + i - 1), fill="black")
+        report = inspect_output(image, preview(image), self.palette)
+        self.assertTrue(report["mixels_warning"])
+        self.assertFalse(report["passed"])
 
     def test_saved_examples(self):
         directory = Path(__file__).with_name("examples")

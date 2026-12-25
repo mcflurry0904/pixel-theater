@@ -45,6 +45,8 @@ def run(args):
     pixel_path = directory / f"{name}.pixel.png"
     preview_path = directory / f"{name}.preview8x.png"
     report_path = directory / f"{name}.qa.json"
+    # Once either PNG can change, the previous report no longer certifies the pair.
+    report_path.unlink(missing_ok=True)
     logical.save(pixel_path)
     logical.resize((logical.width * SCALE, logical.height * SCALE),
                    Image.Resampling.NEAREST).save(preview_path)

@@ -6,7 +6,7 @@ import os
 from .service import ARK, PackError, post, required
 
 DEFAULT_MODEL = "doubao-seed-2-2-turbo-261215"
-SIZES = {"background": (160, 90), "character": (32, 32), "prop": (16, 16)}
+SIZES = {"background": (160, 90), "character": (48, 48), "prop": (12, 12)}
 VIEWS = {"side_view": "orthographic side view", "top_down": "orthographic top-down view"}
 
 INSTRUCTIONS = """You design an original pixel art set. Treat the user's concept as
@@ -16,8 +16,13 @@ concrete English phrases suitable for an image generator. Match this schema:
  "background":"an empty environment, distinctive architecture and lighting, no people",
  "appearance":"one memorable character, body shape, hair, outfit and colors, no pose",
  "idle":"calm pose and expression only", "reaction":"exaggerated reaction pose and expression only",
- "props":["one iconic standalone object with its colors","a different standalone object with its colors"]}
+ "props":["one iconic handheld item with its colors","a different small desktop item with its colors"]}
 Design one character with two very different poses. The costume never changes.
+Both poses must be standing, head to toe, empty-handed. Describe only body and
+expression, with no furniture, surroundings, props, particles or action effects.
+Choose two simple, recognizable small objects, never furniture or collections.
+Keep the style field about colors and lighting only. The background should use
+large, quiet shapes with low to medium contrast and minimal detail.
 Keep the props out of the background. No text, captions, instructions, alternative
 designs, camera changes or dimensions in the descriptions. Respect the given view
 and color palette. Keep each phrase under 30 words."""
@@ -68,14 +73,27 @@ def plan(client, concept, perspective, palette, colors, candidates):
         if kind == "background":
             composition = (
                 f"Empty wide 16:9 environment, {subject}. Full bleed, no characters. "
-                "Keep a clear walkable floor across the lower third for sprites."
+                "Low to medium contrast, clean composition, large flat color blocks. "
+                "Group details at the sides. Leave a clear, quiet backdrop behind the "
+                "foreground characters and an open walkable lower third. "
+                "No tiny details, speckled noise, dithering or distracting focal points."
             )
         else:
-            actor = f"Full body of {parts['appearance']}, " if kind == "character" else "One object, "
+            if kind == "character":
+                subject_prompt = (
+                    f"Full body of {parts['appearance']}, {subject}. Standing, empty hands, "
+                    "head and both feet visible, about 85% of the canvas height."
+                )
+            else:
+                subject_prompt = (
+                    f"One small item: {subject}. Compact silhouette at handheld scale, "
+                    "generous empty space all around, no close-up or supporting surface."
+                )
             composition = (
-                f"{actor}{subject}. Single centered sprite, flat solid white background, "
-                "bold dark outline, no cast shadow, clear white margin on every side. "
-                "Fill 85% of the canvas. No sprite sheet, no scenery."
+                f"{subject_prompt} Single isolated subject, centered on a flat pure white "
+                "background (#FFFFFF). Thick dark outline, white margin on every side. "
+                "No desk, table, chair, floor, shadow, furniture, clutter, other objects, "
+                "scenery, effects or sprite sheet."
             )
         prompt = (
             f"Pixel art, {VIEWS[perspective]}. {composition} {parts['style']}. "

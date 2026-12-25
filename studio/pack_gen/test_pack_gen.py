@@ -1,12 +1,16 @@
 """Offline contract tests. Mock HTTP only here, never in the production registry."""
 
+import asyncio
 import base64
+import importlib.util
 import io
 import json
 import os
+import sys
 import tempfile
+import threading
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -15,7 +19,9 @@ import httpx
 import numpy as np
 from PIL import Image
 
-from .pipeline import STUDIO, run
+from .__main__ import arguments
+from .colab_worker import create_app
+from .pipeline import STUDIO, composite, pixel_core, run
 from .planner import plan
 from .providers import PROVIDERS, ImageRequest
 from .service import PackError
@@ -50,6 +56,68 @@ class PackTests(unittest.TestCase):
     def client(self, handler):
         return self.enterContext(httpx.Client(transport=httpx.MockTransport(handler)))
 
+    def test_candidate_budget_before_network(self):
+        for n in (-1, 0, 1, 8, 9, 1000000):
+            with self.subTest(n=n), patch.object(sys, "argv", ["pack_gen", "office", "--candidates", str(n)]):
+                if 1 <= n <= 8:
+                    self.assertEqual(arguments().candidates, n)
+                else:
+                    with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                        arguments()
+                    self.assertEqual(error.exception.code, 2)
+
+    def test_pale_contact_shadow_does_not_shift_anchor(self):
+        source = self.folder / "sprite.png"
+        image = Image.new("RGB", (48, 48), "white")
+        image.paste("#cdcdcd", (3, 32, 45, 41))
+        image.paste("black", (16, 4, 32, 34))
+        image.paste("white", (19, 7, 23, 12))
+        image.save(source)
+        slot = {"kind": "character", "logical_size": [48, 48]}
+        result = pixel_core(self.folder, source, slot, "endesga32")
+        self.assertEqual(result["qa"]["anchor"], {"x": 8, "y": 30})
+        with Image.open(self.folder / result["pixel_path"]) as sprite:
+            self.assertEqual(sprite.size, (16, 30))
+            self.assertEqual(sprite.getpixel((3, 3)), (255, 255, 255, 255))
+
+    def test_composite_clips_large_sprites_and_skips_offscreen_anchors(self):
+        Image.new("RGBA", (10, 8), "black").save(self.folder / "bg.png")
+        sprite = Image.new("RGBA", (25, 20), "red")
+        sprite.putpixel((9, 13), (255, 255, 255, 255))
+        sprite.save(self.folder / "sprite.png")
+        selected = {"background": {"pixel_path": "bg.png"}}
+        for key in ("prop_1", "character_idle", "character_reaction", "prop_2"):
+            anchor = {"x": 12.5, "y": 20} if key == "character_idle" else {"x": 100, "y": 200}
+            selected[key] = {"pixel_path": "sprite.png", "qa": {"anchor": anchor}}
+        composite(self.folder, selected)
+        with Image.open(self.folder / "composite_preview8x.png") as preview:
+            self.assertEqual(preview.size, (80, 64))
+            self.assertEqual(preview.getpixel((0, 0)), (255, 255, 255, 255))
+            self.assertEqual(preview.getpixel((79, 55)), (255, 0, 0, 255))
+            self.assertEqual(preview.getpixel((0, 56)), (0, 0, 0, 255))
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "Colab worker dependency")
+    def test_colab_render_runs_off_event_loop(self):
+        render_threads = []
+
+        def render(prompt, w, h, seed, reference):
+            render_threads.append(threading.get_ident())
+            return Image.open(io.BytesIO(self.png))
+
+        async def check():
+            app = create_app(render, "worker-test-token")
+            payload = {"prompt": "test", "width": 768, "height": 768, "seed": 721}
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://localhost") as client:
+                self.assertEqual((await client.post("/generate", json=payload)).status_code, 401)
+                headers = {"Authorization": "Bearer worker-test-token"}
+                response = await client.post("/generate", headers=headers, json=payload)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(len(render_threads), 1)
+                self.assertNotEqual(render_threads[0], threading.get_ident())
+
+        asyncio.run(check())
+
     def test_locked_plan_custom_palette_and_real_pixel_core(self):
         custom = self.folder / "my_colors.json"
         custom.write_text('["000000", "#ffffff", "#66AAFF"]')
@@ -75,10 +143,19 @@ class PackTests(unittest.TestCase):
         self.assertEqual(len(calls), 10)
         spec = json.loads((directory / "pack-spec.json").read_text())
         self.assertEqual([s["logical_size"] for s in spec["slots"]],
-                         [[160, 90], [32, 32], [32, 32], [16, 16], [16, 16]])
+                         [[160, 90], [48, 48], [48, 48], [12, 12], [12, 12]])
         self.assertEqual(json.loads((directory / "palette.json").read_text()), spec["palette_colors"])
         for i, body in enumerate(calls):
             self.assertIn("top-down", body["prompt"])
+            if i < 2:
+                self.assertIn("Low to medium contrast", body["prompt"])
+                self.assertIn("large flat color blocks", body["prompt"])
+            else:
+                for detail in ("isolated subject", "pure white", "Thick dark outline",
+                               "desk", "table", "chair", "floor", "shadow", "furniture", "clutter"):
+                    self.assertIn(detail, body["prompt"])
+                if i >= 6:
+                    self.assertNotIn("85%", body["prompt"])
             self.assertEqual("image" in body, i in (4, 5))
             if i in (4, 5):
                 self.assertEqual(body["image"], "data:image/png;base64," + encoded(self.png))

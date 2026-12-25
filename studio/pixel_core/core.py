@@ -1,6 +1,7 @@
 """Deterministic RGBA normalization and checks for logical pixel art."""
 
 import json
+import math
 import re
 from pathlib import Path
 
@@ -52,21 +53,70 @@ def grid_size(size, width=None, height=None, max_side=None):
     return max(1, (height * w + h // 2) // h), height
 
 
+def clean_matte_edge(rgba, outside, matte, contrast):
+    """Estimate coverage along the exterior fringe using nearby foreground colors."""
+    # A flattened antialiased pixel C is approximately B + coverage * (F - B).
+    # Peel only the exposed fringe, never jump over a solid outline to a highlight.
+    radius = 4
+    height, width = outside.shape
+    # Four-connected propagation takes up to sqrt(2) more steps on a diagonal.
+    for _ in range(math.ceil(radius * math.sqrt(2))):
+        edge = np.zeros_like(outside)
+        edge[1:] |= outside[:-1]
+        edge[:-1] |= outside[1:]
+        edge[:, 1:] |= outside[:, :-1]
+        edge[:, :-1] |= outside[:, 1:]
+        y, x = np.nonzero(edge & ~outside)
+        if not len(y):
+            break
+
+        # Look inward along eight rays for a stronger foreground sample.
+        best = contrast[y, x]
+        foreground = rgba[y, x, :3]
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1),
+                       (-1, -1), (-1, 1), (1, -1), (1, 1)):
+            for step in range(1, radius + 1):
+                yy = np.clip(y + dy * step, 0, height - 1)
+                xx = np.clip(x + dx * step, 0, width - 1)
+                strength = contrast[yy, xx]
+                better = (strength > best) & (rgba[yy, xx, 3] >= 128)
+                best[better] = strength[better]
+                foreground[better] = rgba[yy[better], xx[better], :3]
+
+        observed = rgba[y, x, :3].astype(np.float32) - matte
+        direction = foreground.astype(np.float32) - matte
+        length_sq = (direction * direction).sum(axis=1)
+        coverage = (observed * direction).sum(axis=1) / np.maximum(1, length_sq)
+        error = np.abs(observed - coverage[:, None] * direction).max(axis=1)
+        # Reject a color change unrelated to the matte, and weak contrast where
+        # noise alone could account for the difference.
+        mixed = (best >= 96) & (error <= 24) & (coverage >= 0) & (coverage < 0.9)
+        yy, xx = y[mixed], x[mixed]
+        rgba[yy, xx, :3] = foreground[mixed]
+        rgba[yy, xx, 3] = np.minimum(rgba[yy, xx, 3], np.rint(255 * coverage[mixed]).clip(0, 255))
+        removed = mixed & (rgba[y, x, 3] < 128)
+        if not removed.any():
+            break
+        outside[y[removed], x[removed]] = True
+
+
 def clear_background(rgba: np.ndarray, tolerance: int):
     """Clear only border-connected near-matte pixels, preserving interior details."""
     border = np.concatenate((rgba[0], rgba[-1], rgba[1:-1, 0], rgba[1:-1, -1]))
-    solid = border[border[:, 3] == 255, :3]
+    solid = border[border[:, 3] >= 128, :3]
     if len(solid) * 2 <= len(border):
         return  # Already a transparent border, avoid keying out the subject.
     matte = np.median(solid, axis=0).astype(np.int16)
-    candidate = np.ones(rgba.shape[:2], dtype=bool)
+    contrast = np.zeros(rgba.shape[:2], dtype=np.int16)
     for channel, value in enumerate(matte):
-        candidate &= np.abs(rgba[:, :, channel] - value) <= tolerance
-    candidate |= rgba[:, :, 3] == 0
+        np.maximum(contrast, np.abs(rgba[:, :, channel] - value), out=contrast)
+    candidate = (contrast <= tolerance) | (rgba[:, :, 3] < 128)
     # Connect every edge to one exterior seed. Keep enclosed islands intact.
     mask = ImageOps.expand(Image.fromarray(candidate.astype(np.uint8)), 1, fill=1)
     ImageDraw.floodfill(mask, (0, 0), 2)
-    rgba[np.asarray(mask)[1:-1, 1:-1] == 2, 3] = 0
+    outside = np.asarray(mask)[1:-1, 1:-1] == 2
+    rgba[outside, 3] = 0
+    clean_matte_edge(rgba, outside, matte, contrast)
 
 
 def quantize(rgba, palette):
@@ -86,9 +136,9 @@ def quantize(rgba, palette):
 
 def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False):
     rgba = np.array(image.convert("RGBA"))
-    rgba[:, :, 3] = np.where(rgba[:, :, 3] >= 128, 255, 0)
     if remove_bg:
         clear_background(rgba, tolerance)
+    rgba[:, :, 3] = np.where(rgba[:, :, 3] >= 128, 255, 0)
     rgba[rgba[:, :, 3] == 0] = 0
     grid = Image.fromarray(rgba).resize(size, Image.Resampling.NEAREST)
     bounds = grid.getchannel("A").getbbox()
@@ -119,6 +169,45 @@ def uneven_runs(lines):
     return False
 
 
+def local_mixels(rgba):
+    """Find incompatible grid pitches even when no two entire rows match."""
+    # A cell must be flat and end on all four sides. A large solid region
+    # therefore cannot be counted as many smaller cells.
+    pixels = np.ascontiguousarray(rgba).view(np.uint32)[:, :, 0]
+    padded = np.pad(pixels, 1)
+    y, x = np.nonzero((rgba[:, :, 3] == 255) & (pixels != padded[:-2, 1:-1])
+                      & (pixels != padded[1:-1, :-2]))
+    y, x = y + 1, x + 1
+    grids = 0
+    backdrops = []
+    for pitch in (1, 2, 3):
+        fits = (y + pitch < padded.shape[0]) & (x + pitch < padded.shape[1])
+        y, x = y[fits], x[fits]
+        color = padded[y, x]
+        surround = padded[y - 1, x]
+        flat = np.ones(len(y), dtype=bool)
+        plain = flat.copy()
+        for i in range(pitch):
+            for j in range(pitch):
+                flat &= padded[y + i, x + j] == color
+            for side in (padded[y - 1, x + i], padded[y + pitch, x + i],
+                         padded[y + i, x - 1], padded[y + i, x + pitch]):
+                flat &= side != color
+                plain &= side == surround
+
+        cells = np.zeros_like(pixels, dtype=bool)
+        cells[y[flat] - 1, x[flat] - 1] = True
+        # Four adjacent cells with this pitch constitute a local grid.
+        if np.any(cells[:-pitch, :-pitch] & cells[pitch:, :-pitch]
+                  & cells[:-pitch, pitch:] & cells[pitch:, pitch:]):
+            grids += 1
+        backdrops.append(set(surround[flat & plain]))
+
+    # Sparse sprites can also have separated cells of all three sizes on
+    # the same flat background, without any adjacent checkerboard patches.
+    return grids >= 2 or bool(set.intersection(*backdrops))
+
+
 def preview_matches(logical, preview):
     w, h = logical.size
     if preview.size != (w * SCALE, h * SCALE):
@@ -139,7 +228,8 @@ def inspect_output(logical, preview, palette):
     used = {tuple(rgb) for rgb in rgba[alpha == 255, :3]}
     in_palette = used.issubset(palette)
     exact = preview_matches(logical, preview)
-    mixels = not exact or uneven_runs(rgba) or uneven_runs(rgba.swapaxes(0, 1))
+    mixels = (not exact or uneven_runs(rgba) or uneven_runs(rgba.swapaxes(0, 1))
+              or local_mixels(rgba))
     bounds = logical.getchannel("A").getbbox()
     anchor = None
     if bounds:

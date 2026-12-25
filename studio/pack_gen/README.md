@@ -18,9 +18,9 @@ python3 -m studio.pack_gen "深夜加班崩溃的复古办公室" --provider vol
 | `--provider hf` | `HF_TOKEN_FOR_CODEX` | Hugging Face Inference Providers 经 HF Router 调用 fal-ai 的 `black-forest-labs/FLUX.1-schnell`，令牌需要 Inference Providers 权限 |
 | `--provider colab` | `COLAB_WEBHOOK_URL`，配套脚本还需要 `COLAB_WEBHOOK_TOKEN` | SDXL + Pixel Art XL LoRA，支持图生图，见下文 |
 
-- `--candidates N` 指定每个槽位的候选数，默认 2。固定 1 个背景、1 个角色的待机与反应两种状态、2 件道具，共 5 个槽位。模型只填充画面描述。
+- `--candidates N` 指定每个槽位的候选数，范围 1 到 8，默认 2。固定 1 个背景、1 个角色的待机与反应两种状态、2 件道具，共 5 个槽位，单次运行最多请求 40 张图。超限时在规划与生图前退出。
 - `--palette endesga32` 为默认值，也可以使用 `pico8`、`gameboy4` 或自定义十六进制颜色数组 JSON 文件。自定义色板会复制到本次运行目录，避免生成中途被改动。
-- `--perspective side_view` 为默认值，可选 `top_down`。锁定背景 160×90、角色 32×32、道具 16×16 的逻辑网格。前景经裁边后实际尺寸可能更小。
+- `--perspective side_view` 为默认值，可选 `top_down`。锁定背景 160×90、角色 48×48、道具 12×12 的逻辑网格。角色完整站立，小道具四周留白。前景经裁边后按实际尺寸合成，超出背景的部分自动裁去。
 - `--seed 42` 指定起始种子，按照请求顺序递增。HF 和 Colab 接收种子。Seedream 4.x 不提供可控种子，元数据保留 `requested_seed`，未返回实际种子时 `seed` 为 `null`。在线生成不保证逐像素复现。
 - `--timeout 180` 指定 HTTP 读写超时秒数。鉴权失败、超时、不可用或返回非法图片时立即退出，禁止自动重试收费请求或切换通道。
 
@@ -34,7 +34,7 @@ python3 -m studio.pack_gen "深夜加班崩溃的复古办公室" --provider vol
 | --- | --- |
 | `pack-spec.json` | 提示词、全局风格、色板、视角、尺寸、外貌锚点、五个槽位 |
 | `raw/` | 保存接口返回的 PNG 或 JPEG 原始字节 |
-| `candidates/` | 每份原图由 `python3 -m studio.pixel_core` 生成逻辑图、8 倍预览与 QA。仅角色和道具启用 `--remove-bg --trim` |
+| `candidates/` | 每份原图由 `python3 -m studio.pixel_core` 生成逻辑图、8 倍预览与 QA。白底角色和道具用 `--remove-bg --bg-tolerance 64 --trim` 去除与背景相连的浅灰阴影，背景不去背 |
 | `run-meta.json` | 运行状态、模型、提示词、种子、参考图、原图、候选、完整 QA、耗时与最终选用路径 |
 | `composite_preview8x.png` | 选用每槽首张通过 QA 的候选，在背景上从左到右按底部锚点摆放道具 1、待机、反应、道具 2，再最近邻放大 8 倍 |
 

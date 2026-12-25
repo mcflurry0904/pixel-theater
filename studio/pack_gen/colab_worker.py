@@ -17,6 +17,7 @@ import base64
 import io
 import os
 import secrets
+from threading import Lock
 
 from PIL import Image
 
@@ -56,13 +57,13 @@ def create_app(render, token):
     from fastapi import FastAPI, HTTPException, Request, Response
 
     app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None)
+    gpu_lock = Lock()
 
     @app.post("/generate")
-    async def generate(request: Request):
+    def generate(request: Request, body: dict):
         if not secrets.compare_digest(request.headers.get("Authorization", ""), f"Bearer {token}"):
             raise HTTPException(401, "Invalid webhook token")
         try:
-            body = await request.json()
             prompt, seed = body["prompt"], body["seed"]
             width, height = body["width"], body["height"]
             if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 8192:
@@ -80,8 +81,9 @@ def create_app(render, token):
                     reference = image.convert("RGB")
         except (TypeError, KeyError, ValueError, OSError, Image.DecompressionBombError):
             raise HTTPException(422, "Invalid generation parameters") from None
-        # One GPU, one generation at a time.
-        image = render(prompt, width, height, seed, reference)
+        # FastAPI runs this handler on worker threads sharing one GPU pipeline.
+        with gpu_lock:
+            image = render(prompt, width, height, seed, reference)
         output = io.BytesIO()
         image.save(output, format="PNG")
         return Response(output.getvalue(), media_type="image/png", headers={"X-Model-Id": MODEL})
