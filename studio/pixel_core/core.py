@@ -30,8 +30,6 @@ def load_palette(spec: str) -> list[tuple[int, int, int]]:
     else:
         if has_link(spec):
             raise ValueError("自定义色板不能是符号链接")
-        if has_link(spec):
-            raise ValueError("色板路径不支持符号链接")
         colors = json.loads(Path(spec).read_text(encoding="utf-8"))
     if not isinstance(colors, list) or not colors:
         raise ValueError("palette must be a non-empty JSON array")
