@@ -78,6 +78,11 @@ def layout_for(spec):
         fractions = (.2, .4, .6, .8) if original else (.1, .35, .65, .9)
         positions = {k: {"x": round(width * f), "y": round(height * .88)}
                      for k, f in zip(order, fractions)}
+    elif bg and len(order) == 2 and len(actors) == len(props) == 1:
+        # A companion prop belongs within reach, with room for the full figure.
+        gap = min(width // 4, round(actors[0]["logical_size"][0] * .55))
+        positions = {key: {"x": round(width / 2 + offset), "y": round(height * .88)}
+                     for key, offset in ((actors[0]["id"], -gap / 2), (props[0], gap / 2))}
     elif bg:
         positions = {}
         for i, slot in enumerate(s for s in slots if s["id"] != background):
@@ -92,7 +97,25 @@ def layout_for(spec):
                      for i, key in enumerate(order)}
     return {
         "size": [width, height], "background": background, "masters": masters,
+        "grounded": [s["id"] for s in slots if bg and s["kind"] in ("character", "prop")],
         "idle": poses.get("idle", actors[0]["id"] if actors else None),
         "reaction": poses.get("reaction"), "positions": positions,
         "draw_order": ([background] if background else []) + order,
     }
+
+
+def shadow_rows(qa):
+    """Elliptical shadow as (dx, dy, width) scanlines relative to a foot anchor."""
+    if not qa.get("anchor"):
+        return []
+    size = qa["logical_size"]
+    # Bound the footprint of wide or untrimmed sprites. Use whole logical pixels
+    # in both renderers so a browser zoom cannot antialias a shadow edge.
+    width = min(size["width"], size["height"] * 2)
+    rx = max(2, round(width * .46))
+    ry = min(4, max(1, round(rx / 5)))
+    rows = []
+    for dy in range(-ry, ry + 1):
+        span = max(1, round(rx * math.sqrt(1 - (dy / (ry + .25)) ** 2)))
+        rows.append((-span, dy, 2 * span))
+    return rows

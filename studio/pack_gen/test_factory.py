@@ -67,6 +67,69 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(layout["draw_order"], ["icon_scene"])
         self.assertEqual(icon["candidates"], 1)
 
+    def test_shared_art_and_scene_are_isolated_for_every_non_background_kind(self):
+        kinds = ("background", "character", "prop", "icon", "vfx", "ui", "overlay", "tile")
+        art = "top-left warm moonlight, cool blue shadows, dark 1px outline, 4 heads tall"
+        scene = "courtyard with old apartment blocks and hanging vines"
+        spec = compile_order({"prompt": "a hidden place", "art_direction": art, "scene_context": scene,
+                              "style": "never copy this office", "slots": [
+                                  {"kind": k, "id": k+"_sample", "description": "brass key"} for k in kinds]})
+        self.assertEqual(spec["art_direction"], art)
+        self.assertEqual(spec["style"], art)
+        self.assertEqual(spec["scene_context"], scene)
+        for slot in spec["slots"]:
+            self.assertIn(art, slot["prompt"])
+            self.assertNotIn("hidden place", slot["prompt"])
+            self.assertNotIn("office", slot["prompt"])
+            self.assertEqual(scene in slot["prompt"], slot["kind"] == "background")
+            self.assertEqual(slot["keep_main_component"], slot["kind"] in ("character", "prop", "icon"))
+            self.assertFalse(slot["segment"])
+            if slot["kind"] in ("character", "prop", "icon"):
+                self.assertIn("pure magenta #FF00FF", slot["prompt"])
+                self.assertIn("floating alone", slot["prompt"])
+            elif slot["kind"] in ("background", "tile"):
+                self.assertNotIn("chroma key", slot["prompt"])
+
+    def test_legacy_or_contaminated_direction_moves_scene_terms_out_of_shared_art(self):
+        for field in ("art_direction", "style"):
+            order = {field: "warm highlights, apartment windows, 深色木桌和盆栽, 左上方暖光",
+                     "slots": [{"kind": "background", "id": "bg"},
+                               {"kind": "character", "id": "actor", "appearance": "white shirt"},
+                               {"kind": "prop", "id": "tin", "description": "small red tin"}]}
+            spec = compile_order(order)
+            self.assertEqual(spec["art_direction"], "warm highlights, 左上方暖光")
+            background, actor, thing = spec["slots"]
+            self.assertIn("white shirt", actor["prompt"])
+            self.assertIn("small red tin", thing["prompt"])
+            for forbidden in ("apartment windows", "木桌", "盆栽"):
+                self.assertIn(forbidden, spec["scene_context"])
+                self.assertIn(forbidden, background["prompt"])
+                self.assertNotIn(forbidden, actor["prompt"])
+                self.assertNotIn(forbidden, thing["prompt"])
+
+    def test_long_chinese_art_clauses_exclude_non_visual_suffixes(self):
+        clause = "高光" * 400 + "灯塔"
+        order = {"art_direction": "暖色调，" + clause, "slots": [{"kind": "icon", "id": "sun"}]}
+        spec = compile_order(order)
+        self.assertEqual(spec["art_direction"], "暖色调")
+        self.assertEqual(spec["scene_context"], clause)
+        self.assertNotIn("灯塔", spec["slots"][0]["prompt"])
+
+    def test_green_key_for_magenta_sprite_and_explicit_cutout_overrides(self):
+        slot = {"kind": "icon", "description": "fuchsia ruby", "id": "icon_ruby"}
+        spec = compile_order({"slots": [dict(slot, keep_main_component=False, segment=True),
+                                        dict(slot, id="icon_square", remove_bg=False)]})
+        isolated, solid = spec["slots"]
+        self.assertIn("green #00FF00", isolated["prompt"])
+        self.assertNotIn("#FF00FF", isolated["prompt"])
+        self.assertTrue(isolated["segment"])
+        self.assertFalse(isolated["keep_main_component"])
+        self.assertFalse(solid["keep_main_component"])
+        self.assertNotIn("chroma key", solid["prompt"])
+        for flag in ("segment", "keep_main_component"):
+            with self.assertRaises(PackError):
+                compile_order({"slots": [dict(slot, **{flag: "false"})]})
+
     def test_character_groups_keep_independent_masters(self):
         slots = [{"kind": "character", "id": f"{group}_{pose}", "appearance": look,
                   "state": pose, "group": group}
@@ -158,13 +221,16 @@ stone | tile | 石砖 | 32x32
 
 
 class PlannerContractTests(unittest.TestCase):
-    def plan(self, slots):
+    def plan(self, slots, **fields):
         calls = []
 
         def respond(request):
             calls.append(request.url.path)
             self.assertTrue(request.url.path.endswith("/chat/completions"))
-            answer = {"style": "warm", "slots": slots, "candidates": 99, "palette": "pico8"}
+            message = json.loads(request.content)["messages"][0]["content"]
+            self.assertIn("scene_context", message)
+            self.assertIn("art_direction", message)
+            answer = {"slots": slots, "candidates": 99, "palette": "pico8", **(fields or {"style": "warm"})}
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(answer)}}]})
 
         with patch.dict(os.environ, VOLCENGINE_API_KEY="unused-test-value"), \
@@ -172,6 +238,24 @@ class PlannerContractTests(unittest.TestCase):
             order = plan_order(client, "一组火花", {"palette": "gameboy4", "grid_preset": "retro"}, 1)
         self.assertEqual(len(calls), 1)
         return order
+
+    def test_plan_is_editable_and_does_not_copy_scene_into_character(self):
+        actor = {"kind": "character", "id": "character_singer", "label": "歌手",
+                 "summary": "白衬衫歌手挥手", "description": "waves", "appearance": "wearing a white shirt"}
+        room = {"kind": "background", "id": "background_stage", "label": "舞台", "description": "empty stage"}
+        order = self.plan([room, actor], art_direction="cool shadows, backstage curtains",
+                          scene_context="concert hall")
+        self.assertEqual(order["art_direction"], "cool shadows")
+        self.assertIn("concert hall", order["scene_context"])
+        self.assertIn("backstage curtains", order["scene_context"])
+        self.assertEqual(order["slots"][1]["summary"], actor["summary"])
+        order["scene_context"] = "neon skyline"
+        spec = compile_order(order)
+        bg, sprite = spec["slots"]
+        self.assertIn("neon skyline", bg["prompt"])
+        self.assertNotIn("neon skyline", sprite["prompt"])
+        self.assertIn("white shirt", sprite["prompt"])
+        self.assertIn("waves", sprite["prompt"])
 
     def test_planner_returns_editable_order_and_keeps_local_constraints(self):
         order = self.plan([{"kind": "vfx", "id": "vfx_spark", "label": "闪光", "description": "spark",
@@ -288,6 +372,23 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(meta["planned_images"], 0)
         self.assertEqual(meta["candidates"][0]["source_type"], "imported")
         self.assertEqual(json.loads((output / "palette.json").read_text()), self.style["palette"])
+
+    def test_cutout_cli_overrides_are_replayable_and_only_apply_to_cutouts(self):
+        path = self.folder / "input.json"
+        path.write_text(json.dumps({"slots": [
+            {"kind": "background", "id": "bg"}, {"kind": "prop", "id": "bag"}, self.slot]}))
+        args = self.args("--order", path, "--plan-only", "--outline", "auto",
+                         "--segment", "--no-keep-main-component")
+        folder = run(args, self.client, self.runs)
+        order = json.loads((folder / "order.json").read_text())
+        self.assertEqual(order["style_pack"]["outline"], "auto")
+        bg, bag, opaque = order["slots"]
+        self.assertTrue(bag["segment"])
+        self.assertFalse(bag["keep_main_component"])
+        for other in (bg, opaque):
+            self.assertNotIn("segment", other)
+            self.assertNotIn("keep_main_component", other)
+        self.assertEqual(compile_order(order)["slots"][1]["prompt"].count("#FF00FF"), 1)
 
     def test_requests_zip_import_preserves_source_and_empty_slots(self):
         table = self.folder / "asset-requests.md"

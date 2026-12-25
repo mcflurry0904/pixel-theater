@@ -32,13 +32,22 @@ def read_order(args, client):
         if isinstance(config, dict) and config.get("palette") == "palette.json":
             config["palette"] = order.get("palette_colors")
     style = StylePack.parse(config).snapshot()
-    for key in ("palette", "grid_preset", "perspective"):
+    for key in ("palette", "grid_preset", "perspective", "outline"):
         value = getattr(args, key, None)
         if value is not None:
             style[key] = load(value) if key == "palette" and value not in PALETTES else value
     count = args.candidates if args.candidates is not None else order.get("candidates", 2)
     if args.prompt:
-        return plan_order(client, args.prompt, style, count)
-    order.update(style_pack=style, candidates=count)
-    compile_order(order)
+        order = plan_order(client, args.prompt, style, count)
+    else:
+        order.update(style_pack=style, candidates=count)
+        compile_order(order)
+    # Make overrides visible in --plan-only output as well as direct production.
+    for slot in order["slots"]:
+        if slot["kind"] in ("background", "tile") or not slot.get("remove_bg", True):
+            continue
+        if getattr(args, "segment", False):
+            slot["segment"] = True
+        if getattr(args, "keep_main_component", None) is not None:
+            slot["keep_main_component"] = args.keep_main_component
     return order

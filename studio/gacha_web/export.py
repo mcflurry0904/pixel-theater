@@ -19,11 +19,12 @@ from .runs import SAFE_NAME, candidates, load_run, pixel_file, safe_file, with_q
 SOURCE_FIELDS = (
     "index", "provider", "model", "prompt", "seed", "requested_seed",
     "generation_seconds", "elapsed_seconds", "source_type", "source_name",
-    "filename", "asset_id", "similarity",
+    "filename", "asset_id", "similarity", "warnings",
     "source_asset_id", "source_pack_id", "source_slot_id", "source_sha256",
     "parent_index", "parent_sha256", "reference_path", "reference_sha256",
 )
-SLOT_FIELDS = ("kind", "label", "description", "group", "state", "frame", "frame_count", "appearance")
+SLOT_FIELDS = ("kind", "label", "description", "group", "state", "frame", "frame_count", "appearance",
+               "summary", "require_cutout", "keep_main_component", "segment")
 
 
 def _json(value):
@@ -60,7 +61,10 @@ def _snapshot(directory, raw, slot, assets, palette):
             with Image.open(target, formats=["PNG"]) as image:
                 if max(image.size) > 512 * scale:
                     raise PackError("候选图或预览超出逻辑尺寸限制")
-        actual = verify_files(saved, enlarged, palette)
+        # Old batches do not require cutouts retroactively, but their new
+        # rerolls carry the stricter contract on the individual QA report.
+        cutout = slot.get("require_cutout") is True or qa.get("require_cutout") is True
+        actual = verify_files(saved, enlarged, palette, require_cutout=cutout)
         if slot["kind"] == "tile":
             with Image.open(saved) as frame:
                 actual["tile"] = tile_check(frame)
@@ -91,7 +95,7 @@ def _selection(directory, selected, positions, stage):
         "canvas_size": dict(zip(("width", "height"), layout["size"])),
         "background": layout["background"], "draw_order": layout["draw_order"], "slots": {},
     }
-    for key in ("order_version", "grid_preset", "style_pack"):
+    for key in ("order_version", "grid_preset", "style_pack", "art_direction", "scene_context"):
         if key in spec:
             manifest[key] = spec[key]
     assets = stage / "assets"

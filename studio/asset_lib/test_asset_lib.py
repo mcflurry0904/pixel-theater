@@ -226,6 +226,19 @@ class PackTests(unittest.TestCase):
         with self.assertRaisesRegex(ValidationError, "QA"):
             lib.read_pack(self.write())
 
+    def test_cutout_archive_rechecks_border_and_rejects_forged_pass(self):
+        # A legacy opaque rectangle is legal unless declared as a cutout.
+        lib.read_pack(self.write())
+        for flag in ("require_cutout", "remove_bg"):
+            self.slot[flag] = True
+            with self.subTest(flag=flag), self.assertRaises(ValidationError):
+                lib.read_pack(self.write())
+            del self.slot[flag]
+        self.slot["qa"].update(require_cutout=True, transparent_ratio=.5,
+                               border_touch_ratio=.2, cutout_warning=False)
+        with self.assertRaises(ValidationError):
+            lib.read_pack(self.write())
+
     def test_png_is_independently_checked(self):
         for image in (Image.new("RGBA", (4, 7)), Image.new("RGBA", (5, 7), (0, 0, 0, 255)),
                       Image.new("RGBA", (5, 7), (215, 118, 67, 127))):

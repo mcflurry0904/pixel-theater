@@ -19,7 +19,11 @@ def arguments():
     parser.add_argument("--max-side", type=int, help="按最长边等比缩放，默认 32")
     parser.add_argument("--palette", default="pico8",
                         help=f"{', '.join(PALETTES)} 或十六进制色板 JSON 路径")
-    parser.add_argument("--remove-bg", action="store_true", help="移除与边缘连通的近纯色背景")
+    parser.add_argument("--remove-bg", action="store_true", help="清除近纯色背景并抑制绿幕、品红幕溢色")
+    parser.add_argument("--segment", action="store_true",
+                        help="使用可选 rembg 主体分割去背，首次可能下载 u2netp，缺失时回退色键")
+    parser.add_argument("--keep-main-component", action="store_true", help="清除逻辑网格中的孤立碎片")
+    parser.add_argument("--require-cutout", action="store_true", help="前景质检，拒绝实心贴纸和边框残留")
     parser.add_argument("--bg-tolerance", type=int, default=32, help="每通道背景色容差，默认 32")
     parser.add_argument("--trim", action="store_true", help="缩放后裁去透明边缘")
     parser.add_argument("--resample", choices=("nearest", "center", "mode"), default="nearest",
@@ -48,6 +52,7 @@ def run(args):
             raise ValueError("逻辑尺寸过大")
         logical = normalize(image, size, palette, remove_bg=args.remove_bg,
                             tolerance=args.bg_tolerance, trim=args.trim,
+                            segment=args.segment, keep_main_component=args.keep_main_component,
                             resample=args.resample, despeckle=args.despeckle, outline=args.outline)
 
     if Image.MAX_IMAGE_PIXELS and logical.width * logical.height * SCALE**2 > Image.MAX_IMAGE_PIXELS * 2:
@@ -69,7 +74,7 @@ def run(args):
     logical.resize((logical.width * SCALE, logical.height * SCALE),
                    Image.Resampling.NEAREST).save(preview_path)
 
-    report = verify_files(pixel_path, preview_path, palette)
+    report = verify_files(pixel_path, preview_path, palette, require_cutout=args.require_cutout)
     if args.tile:
         with Image.open(pixel_path) as pixel:
             report["tile"] = tile_check(pixel)

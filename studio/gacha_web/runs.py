@@ -6,7 +6,7 @@ from pathlib import Path
 
 from studio.style_pack import palette_id
 from studio.pack_gen.service import PackError
-from studio.pack_gen.slots import layout_for, normalize_slots
+from studio.pack_gen.slots import layout_for, normalize_slots, shadow_rows
 
 SAFE_NAME = re.compile(r"[a-zA-Z0-9_-][a-zA-Z0-9_.-]*")
 
@@ -97,7 +97,7 @@ def pixel_file(directory, entry):
     return path
 
 
-def with_qa(directory, entry):
+def with_qa(directory, entry, *, grounded=False):
     pixel = pixel_file(directory, entry)
     report = safe_file(directory, entry.get("qa_path"), "candidates")
     if report.name != pixel.name.removesuffix(".pixel.png") + ".qa.json":
@@ -106,15 +106,17 @@ def with_qa(directory, entry):
     if not isinstance(qa.get("passed"), bool) or not qa.get("logical_size"):
         raise PackError("质检报告不完整")
     url = f"/api/runs/{directory.name}/images/{entry['slot']}/{entry['index']}"
-    return {"source_type": "generated", **entry, "qa": qa, "image_url": url}
+    return {"source_type": "generated", **entry, "qa": qa, "image_url": url,
+            "shadow_rows": shadow_rows(qa) if grounded else []}
 
 
 def detail(directory):
     spec, meta = load_run(directory)
     visible = []
+    grounded = set(spec["layout"]["grounded"])
     for entry in candidates(spec, meta):
         try:
-            visible.append(with_qa(directory, entry))
+            visible.append(with_qa(directory, entry, grounded=entry["slot"] in grounded))
         except (PackError, OSError, ValueError, KeyError):
             visible.append({**entry, "qa": None, "image_url": None})
     if "grid_preset" not in spec and spec["layout"]["size"] == [240, 135]:

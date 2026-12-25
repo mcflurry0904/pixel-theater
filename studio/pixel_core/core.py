@@ -3,6 +3,8 @@
 import json
 import math
 import re
+import warnings
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -63,12 +65,7 @@ def clean_matte_edge(rgba, outside, matte, contrast):
     height, width = outside.shape
     # Four-connected propagation takes up to sqrt(2) more steps on a diagonal.
     for _ in range(math.ceil(radius * math.sqrt(2))):
-        edge = np.zeros_like(outside)
-        edge[1:] |= outside[:-1]
-        edge[:-1] |= outside[1:]
-        edge[:, 1:] |= outside[:, :-1]
-        edge[:, :-1] |= outside[:, 1:]
-        y, x = np.nonzero(edge & ~outside)
+        y, x = np.nonzero(_adjacent(outside) & ~outside)
         if not len(y):
             break
 
@@ -129,20 +126,94 @@ def _outside_mask(candidate):
     return candidate & ~interior
 
 
-def clear_background(rgba: np.ndarray, tolerance: int):
-    """Clear only border-connected near-matte pixels, preserving interior details."""
+def _adjacent(mask):
+    """Four-connected dilation, without wrapping at image boundaries."""
+    edge = np.zeros_like(mask)
+    edge[1:] |= mask[:-1]
+    edge[:-1] |= mask[1:]
+    edge[:, 1:] |= mask[:, :-1]
+    edge[:, :-1] |= mask[:, 1:]
+    return edge
+
+
+def _screen_excess(rgb, green):
+    """Amount by which the green or magenta opponent exceeds the other channels."""
+    r, g, b = np.moveaxis(rgb, -1, 0)
+    if green:
+        return g.astype(np.int16) - np.maximum(r, b)
+    return np.minimum(r, b).astype(np.int16) - g
+
+
+def _despill(rgba, green):
+    # Only correct the inner contour band. Purple/green paint inside the sprite
+    # and neutral whites remain intact. Recompute the fringe after matte peeling.
+    band = rgba[:, :, 3] < 128
+    for _ in range(4):
+        band |= _adjacent(band)
+    y, x = np.nonzero(band & (rgba[:, :, 3] >= 128))
+    excess = _screen_excess(rgba[y, x, :3], green).clip(min=0).astype(np.uint8)
+    for channel in ((1,) if green else (0, 2)):
+        rgba[y, x, channel] -= excess
+
+
+def clear_background(rgba: np.ndarray, tolerance: int, *, mask=None):
+    """Key a border-connected matte, including internal gaps on chroma screens."""
     border = np.concatenate((rgba[0], rgba[-1], rgba[1:-1, 0], rgba[1:-1, -1]))
     solid = border[border[:, 3] >= 128, :3]
+    if mask is not None:
+        rgba[:, :, 3] = np.minimum(rgba[:, :, 3], mask)
     if len(solid) * 2 <= len(border):
         return  # Already a transparent border, avoid keying out the subject.
     matte = np.median(solid, axis=0).astype(np.int16)
+    r, g, b = matte
+    green = g >= 160 and g - max(r, b) >= 96
+    screen = green or (min(r, b) >= 160 and min(r, b) - g >= 96)
+    if mask is not None and not screen:
+        return  # A segmented scene has no single background color to remove.
     contrast = np.zeros(rgba.shape[:2], dtype=np.int16)
     for channel, value in enumerate(matte):
         np.maximum(contrast, np.abs(rgba[:, :, channel] - value), out=contrast)
     candidate = (contrast <= tolerance) | (rgba[:, :, 3] < 128)
+    if screen:
+        # Accommodate shaded/uneven screens without widening the ordinary
+        # matte tolerance. Strong key-colored gaps between limbs can be closed.
+        excess = _screen_excess(rgba[:, :, :3], green)
+        candidate |= excess > max(80, _screen_excess(matte, green) // 2)
     outside = _outside_mask(candidate)
+    if screen:
+        outside |= contrast <= min(48, tolerance)
     rgba[outside, 3] = 0
     clean_matte_edge(rgba, outside, matte, contrast)
+    if screen:
+        _despill(rgba, green)
+
+
+@lru_cache(maxsize=1)
+def _segment_session():
+    from rembg import new_session
+    return new_session("u2netp", providers=["CPUExecutionProvider"])
+
+
+def _subject_mask(image, segmenter, on_warning):
+    """Use a supplied mask function or the optional, lazily loaded rembg model."""
+    source = image.convert("RGB")
+    if segmenter is not None:
+        result = segmenter(source)
+    else:
+        try:
+            from rembg import remove
+            result = remove(source, session=_segment_session(), only_mask=True)
+        except (Exception, SystemExit):
+            # Some rembg releases call sys.exit when the ONNX runtime is absent.
+            message = "主体分割不可用，已回退到增强色键去背。请检查 rembg、ONNX Runtime 和 u2netp 模型。"
+            if on_warning is not None:
+                on_warning(message)
+            else:
+                warnings.warn(message, RuntimeWarning, stacklevel=3)
+            return None
+    if not isinstance(result, Image.Image) or result.size != image.size or result.mode not in ("1", "L"):
+        raise ValueError("主体分割器必须返回与原图同尺寸的单通道 PIL 掩码")
+    return np.asarray(result.convert("L"))
 
 
 def _nearest_indices(pixels, colors):
@@ -224,6 +295,45 @@ def _despeckle(pixels):
         packed[1:-1, 1:-1][isolated] = ring[isolated]
 
 
+def _keep_main_component(pixels):
+    """Drop detached debris on the logical grid, using 8-connected silhouettes."""
+    visible = np.pad(pixels[:, :, 3] == 255, 1)
+    stride = visible.shape[1]
+    offsets = (-stride-1, -stride, -stride+1, -1, 1, stride-1, stride, stride+1)
+    remaining = bytearray(visible.tobytes())
+    groups = []
+    seed = remaining.find(1)
+    while seed >= 0:
+        group = [seed]
+        remaining[seed] = 0
+        for point in group:
+            for delta in offsets:
+                neighbor = point + delta
+                if remaining[neighbor]:
+                    remaining[neighbor] = 0
+                    group.append(neighbor)
+        groups.append(group)
+        seed = remaining.find(1, seed + 1)
+    if len(groups) <= 1:
+        return
+
+    main = max(groups, key=len)
+    near = np.zeros_like(visible)
+    near.flat[main] = True
+    top = main[0] // stride
+    for _ in range(3):
+        near |= _adjacent(near)
+    for part in groups:
+        # Substantial floating parts survive, as do small parts close to the
+        # body (e.g. a hovering hand), and a detached antenna just above it.
+        if part is main or len(part) >= max(3, len(main) * .12):
+            continue
+        if near.flat[part].any() and (len(part) >= max(2, len(main) * .02) or part[0] // stride < top):
+            continue
+        visible.flat[part] = False
+    pixels[~visible[1:-1, 1:-1]] = 0
+
+
 def _outline(pixels, palette, outline):
     if outline == "auto":
         color = min(palette, key=lambda c: 299*c[0] + 587*c[1] + 114*c[2])
@@ -233,21 +343,19 @@ def _outline(pixels, palette, outline):
     else:
         raise ValueError("outline must be auto or #RRGGBB")
     opaque = pixels[:, :, 3] == 255
-    adjacent = np.zeros_like(opaque)
-    adjacent[1:] |= opaque[:-1]
-    adjacent[:-1] |= opaque[1:]
-    adjacent[:, 1:] |= opaque[:, :-1]
-    adjacent[:, :-1] |= opaque[:, 1:]
-    pixels[adjacent & _outside_mask(~opaque)] = (*color, 255)
+    pixels[_adjacent(opaque) & _outside_mask(~opaque)] = (*color, 255)
 
 
 def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False,
-              resample="nearest", despeckle=False, outline=None):
+              resample="nearest", despeckle=False, outline=None, keep_main_component=False,
+              segment=False, segmenter=None, on_warning=None):
+    """An optional segmenter takes RGB PIL input and returns a same-size L mask."""
     if resample not in ("nearest", "center", "mode"):
         raise ValueError("resample must be nearest, center or mode")
     rgba = np.array(image.convert("RGBA"))
-    if remove_bg:
-        clear_background(rgba, tolerance)
+    if remove_bg or segment or segmenter is not None:
+        mask = _subject_mask(image, segmenter, on_warning) if segment or segmenter is not None else None
+        clear_background(rgba, tolerance, mask=mask)
     rgba[:, :, 3] = np.where(rgba[:, :, 3] >= 128, 255, 0)
     rgba[rgba[:, :, 3] == 0] = 0
     if resample == "nearest" or (size[0] >= image.width and size[1] >= image.height):
@@ -257,6 +365,8 @@ def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False
         pixels = _sample_blocks(rgba, size, palette, center=resample == "center")
     if despeckle:
         _despeckle(pixels)
+    if keep_main_component:
+        _keep_main_component(pixels)
     if outline is not None:
         _outline(pixels, palette, outline)
     grid = Image.fromarray(pixels)
@@ -353,7 +463,7 @@ def preview_matches(logical, preview):
     return True
 
 
-def inspect_output(logical, preview, palette):
+def inspect_output(logical, preview, palette, *, require_cutout=False):
     rgba = np.asarray(logical)
     alpha = rgba[:, :, 3]
     semi = int(np.count_nonzero((alpha > 0) & (alpha < 255)))
@@ -367,7 +477,7 @@ def inspect_output(logical, preview, palette):
     if bounds:
         left, _, right, bottom = bounds
         anchor = {"x": (left + right) / 2, "y": bottom}
-    return {
+    report = {
         "logical_size": {"width": logical.width, "height": logical.height},
         "anchor": anchor,
         "unique_colors": {"count": len(used), "all_in_palette": in_palette},
@@ -376,6 +486,17 @@ def inspect_output(logical, preview, palette):
         "mixels_warning": mixels,
         "passed": bool(used) and in_palette and semi == 0 and not mixels,
     }
+    if require_cutout:
+        # Count corner pixels exactly once, including on one-pixel-wide sprites.
+        border = np.ones_like(alpha, dtype=bool)
+        border[1:-1, 1:-1] = False
+        transparent = float(np.mean(alpha == 0))
+        touch = float(np.mean(alpha[border] == 255))
+        warning = transparent < .12 or touch >= .80
+        report.update(require_cutout=True, transparent_ratio=transparent,
+                      border_touch_ratio=touch, cutout_warning=warning)
+        report["passed"] &= not warning
+    return report
 
 
 def has_link(path):
@@ -403,6 +524,7 @@ def read_png(path, *, max_pixels=None):
         raise ValueError("PNG 文件损坏或尺寸过大") from None
 
 
-def verify_files(pixel_path, preview_path, palette):
+def verify_files(pixel_path, preview_path, palette, *, require_cutout=False):
     """Read both PNGs from disk and certify their actual RGBA pixels."""
-    return inspect_output(read_png(pixel_path), read_png(preview_path), palette)
+    return inspect_output(read_png(pixel_path), read_png(preview_path), palette,
+                          require_cutout=require_cutout)

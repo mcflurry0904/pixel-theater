@@ -1,4 +1,5 @@
 const paths = {
+  shadow:'M8 8a4 4 0 1 1 8 0 4 4 0 1 1-8 0M3 18c0-4 18-4 18 0s-18 4-18 0Z',
   plus:'M12 4v16M4 12h16',
   upload:'M12 15V3m-5 5 5-5 5 5M4 15v5h16v-5',
   library:'M3 4h18v5H3zM5 9v11h14V9M10 13h4',

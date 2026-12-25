@@ -23,7 +23,7 @@ from studio.pack_gen.service import PackError
 from .export import atlas, pack
 from .jobs import Jobs, asset_lib
 from .reroll import append_candidate, reroll
-from .runs import candidate, detail, list_runs, load_run, pixel_file, run_directory, with_qa
+from .runs import candidate, detail, list_runs, load_run, pixel_file, run_directory
 
 STATIC = Path(__file__).with_name("static")
 
@@ -230,25 +230,23 @@ def create_app(runs=STUDIO / "runs", transport=None):
             raise PackError("当前工作台的生图上限为 0")
         folder = directory(run_id)
         with httpx.Client(transport=transport, timeout=httpx.Timeout(180, connect=15)) as client:
-            entry = reroll(folder, slot_id, body.prompt, body.idle_index, client)
-        return with_qa(folder, entry)
+            return reroll(folder, slot_id, body.prompt, body.idle_index, client)
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/import")
     def upload(run_id: str, slot_id: str, body: Upload):
         folder = directory(run_id)
-        return with_qa(folder, append_candidate(folder, slot_id, "imported", png=body.data()))
+        return append_candidate(folder, slot_id, "imported", png=body.data())
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/edit")
     def edit(run_id: str, slot_id: str, body: Edit):
         folder = directory(run_id)
-        return with_qa(folder, append_candidate(folder, slot_id, "edited", png=body.data(), index=body.index))
+        return append_candidate(folder, slot_id, "edited", png=body.data(), index=body.index)
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/reuse")
     def reuse(run_id: str, slot_id: str, body: Pull):
         require_library()
         folder = directory(run_id)
-        entry = library_call(append_candidate, folder, slot_id, "library", asset_id=body.asset_id)
-        return with_qa(folder, entry)
+        return library_call(append_candidate, folder, slot_id, "library", asset_id=body.asset_id)
 
     @app.post("/api/runs/{run_id}/atlas")
     def export_atlas(run_id: str, body: Selection):

@@ -15,7 +15,7 @@ from studio.pack_gen.providers import PROVIDERS
 from studio.pack_gen.service import PackError
 from PIL import Image
 
-from .runs import candidate, candidates, load_run, pixel_file, safe_file
+from .runs import candidate, candidates, load_run, pixel_file, safe_file, with_qa
 
 
 _locks = {}
@@ -124,7 +124,7 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
                 if len(ready | {slot_id}) == len(spec["slots"]):
                     meta["status"] = "completed"
             _publish(directory, stage, meta, entry)
-        return entry
+        return with_qa(directory, entry, grounded=slot_id in spec["layout"]["grounded"])
 
 
 def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | None,

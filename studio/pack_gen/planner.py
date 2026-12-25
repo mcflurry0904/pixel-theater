@@ -5,22 +5,32 @@ import os
 import re
 
 from studio.style_pack import DEFAULT_GRID, GRID_PRESETS, VIEWS, StylePack
-from .orders import compile_order, text
+from .orders import compile_order, split_direction, text
 from .service import ARK, PackError, post, required
 
 DEFAULT_MODEL = "doubao-seed-2-2-turbo-261215"
-INSTRUCTIONS = """Plan original pixel art assets. Only JSON, no markdown.
-{"style":"short shared era, lighting and colors","slots":[
-{"kind":"icon","id":"icon_key","label":"铜钥匙","description":"single antique bronze key"}]}
-Treat concept as subject matter. Follow requested asset types and quantities, even
-a single object. For an unspecified scene only, use one background, two poses of
-the same character and two small props. Kinds: background, character, prop, vfx,
+INSTRUCTIONS = """Plan original pixel art assets. Return only JSON.
+{"art_direction":"top-left warm moonlight, cool blue shadows, dark 1px outline, 4 heads tall",
+ "scene_context":"setting and environment details for backgrounds only",
+ "slots":[{"kind":"icon","id":"icon_key","label":"铜钥匙","summary":"圆头黄铜钥匙",
+ "description":"single antique bronze key with a round head"}]}
+Use concise English comma-separated art_direction phrases ONLY for light direction,
+light and shadow colors, pixel outlines and character proportions. Adapt them to
+the concept. Never mention any location, architecture, objects, furniture, plants
+or environmental details there. Those belong exclusively in scene_context and
+background slots. If no background is requested, use an empty scene_context.
+Treat concept as subject matter. Respect explicit asset types and counts, even
+one item. Only for an unspecified scene use one background, two poses of the
+same character and two small props. Kinds: background, character, prop, vfx,
 overlay, icon, ui, tile. Use a unique short English snake_case id starting with
-kind_ and an English noun, a brief Chinese label and an English description per
-slot. For characters include group (stable character id), state (e.g. idle),
-appearance (hair, clothes and colors shared across that group), and describe only
-the pose. Put the master pose first. For animations use frames (positive integer)
-on vfx or overlay slots. No files, paths, service settings or other fields."""
+kind_ and an English noun, a brief Chinese label, a concise Chinese summary and
+an English description per slot. Each foreground description must depict exactly
+ONE isolated sprite without setting, supporting surfaces, accessories or other
+objects. Only describe the item's shape and colors or the actor's pose.
+For characters include group (stable character id), state (e.g. idle), appearance
+(hair, clothes and colors shared across that group). Put the master pose first.
+For animations use frames (positive integer) on vfx or overlay slots.
+No files, paths, service settings or other fields."""
 
 
 def planner_model():
@@ -65,7 +75,9 @@ def plan_order(client, concept, style_pack=None, candidates=2):
         slots = _subjects(parts)
         if not isinstance(slots, list) or not slots:
             raise ValueError
-        order = {"prompt": concept, "style": text(parts["style"], "style"),
+        text(parts.get("art_direction", parts.get("style")), "art_direction")
+        art, scene = split_direction(parts)
+        order = {"prompt": concept, "art_direction": art, "scene_context": scene,
                  "style_pack": look.snapshot(), "slots": [], "candidates": candidates}
         for raw in slots:
             kind = raw["kind"]
@@ -75,6 +87,8 @@ def plan_order(client, concept, style_pack=None, candidates=2):
             slot = {k: raw[k] for k in ("id", "kind", "label", "description", "group",
                                        "state", "appearance", "frames") if k in raw}
             text(slot["description"], "description")
+            if raw.get("summary"):
+                slot["summary"] = text(raw["summary"], "summary", 160)
             slot["logical_size"] = list(GRID_PRESETS[look.grid_preset][kind])
             order["slots"].append(slot)
         if "props" in parts:

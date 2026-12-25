@@ -41,7 +41,10 @@ class ExportV2Tests(unittest.TestCase):
         for slot, source in zip(self.spec["slots"], origins):
             entry = dict(source, slot=slot["id"], index=1)
             buf = io.BytesIO()
-            Image.new("RGBA", slot["logical_size"], "#123456").save(buf, format="PNG")
+            frame = Image.new("RGBA", slot["logical_size"], "#123456")
+            if slot["kind"] == "vfx":
+                frame.paste((0, 0, 0, 0), (0, 0, 4, 1))
+            frame.save(buf, format="PNG")
             certify(self.run, slot, self.spec, entry, buf.getvalue(), slot["logical_size"])
             self.meta["candidates"].append(entry)
         self.meta_path = self.run / "run-meta.json"
@@ -57,6 +60,9 @@ class ExportV2Tests(unittest.TestCase):
         self.assertEqual(manifest["palette_id"], self.spec["palette_id"])
         self.assertIsNone(manifest["background"])
         slots = manifest["slots"]
+        self.assertEqual(manifest["art_direction"], self.spec["art_direction"])
+        self.assertEqual(manifest["scene_context"], self.spec["scene_context"])
+        self.assertTrue(slots["flame_001"]["qa"]["require_cutout"])
         self.assertEqual(slots["flame_001"]["group"], "flame")
         self.assertEqual(slots["flame_001"]["source"]["filename"], "flame.png")
         self.assertEqual(slots["flame_002"]["state"], "burn")
@@ -138,6 +144,15 @@ class ExportV2Tests(unittest.TestCase):
                     method(self.run, self.selected, {})
         self.assertFalse(list(self.output.glob("*.zip")))
 
+    def test_removing_cutout_fields_from_both_reports_cannot_bypass_export_qa(self):
+        for key in ("require_cutout", "transparent_ratio", "cutout_warning", "border_touch_ratio"):
+            del self.first["qa"][key]
+        (self.run / self.first["qa_path"]).write_text(json.dumps(self.first["qa"]))
+        self.meta_path.write_text(json.dumps(self.meta))
+        for method in (pack, atlas):
+            with self.subTest(method=method.__name__), self.assertRaises(PackError):
+                method(self.run, self.selected, {})
+
     def test_legacy_preview_and_pixel_are_independently_rechecked_after_disk_change(self):
         del self.first["pixel_sha256"], self.first["preview_sha256"]
         self.meta_path.write_text(json.dumps(self.meta))
@@ -157,7 +172,8 @@ class ExportV2Tests(unittest.TestCase):
         for field in ("pixel_path", "preview_path"):
             path = self.run / self.first[field]
             with Image.open(path) as image:
-                replacement = Image.new("RGBA", image.size, "#654321")
+                replacement = image.convert("RGBA")
+                replacement.paste("#654321", replacement.getchannel("A").getbbox())
             replacement.save(path)
         with self.assertRaisesRegex(PackError, "SHA-256"):
             pack(self.run, self.selected, {})

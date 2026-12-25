@@ -229,3 +229,89 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
             r = await self.http.get(url, params=params)
             self.assertEqual(r.status_code, 502)
             self.assertNotIn("private key", r.text)
+
+    async def test_first_visit_online_order_and_progressive_controls(self):
+        self.assertEqual((await self.http.get("/api/runs")).json(), [])
+        html = (await self.http.get("/")).text
+        hero = html.split('id="hero"', 1)[1].split('id="order-slots"', 1)[0]
+        self.assertIn('id="order-prompt"', hero)
+        self.assertEqual(hero.count('class="example-prompt"'), 3)
+        self.assertIn("生成像素套图", hero)
+        self.assertIn("确认生成", html)
+        self.assertRegex(html, r'id="produce-mode">\s*<option value="generate" selected>在线生成')
+        advanced = html.split('<details id="advanced">', 1)[1].split("</details>", 1)[0]
+        self.assertIn("<summary>高级选项</summary>", advanced)
+        self.assertRegex(advanced, r'id="candidates"[^>]*value="2"')
+        for name in ("palette", "sampling", "tolerance", "clean", "outline", "hex", "json"):
+            self.assertIn(f'id="order-{name}"', advanced)
+        self.assertIn('id="shadows" aria-pressed="true"', html)
+        app = (await self.http.get("/static/app.js")).text
+        for label in ("生成候选", "上传 PNG"):
+            self.assertIn(label, app)
+        # Even without explicit execution flags the API must fill the order.
+        os.environ["VOLCENGINE_API_KEY"] = "offline-test-only"
+        del self.order["candidates"]
+        status = await self.job()
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(status["progress"][0]["passed"], 2)
+        self.assertTrue((self.directory / "composite_preview8x.png").is_file())
+
+    async def test_cutout_import_edit_and_export_cannot_publish_a_filled_square(self):
+        self.slot.update(remove_bg=True, trim=True)
+        await self.job(import_only=True)
+        image = Image.new("RGBA", (8, 8), "#ff00ff")
+        image.paste("#101010", (1, 1, 7, 7))
+        buffer = io.BytesIO()
+        image.save(buffer, "PNG")
+        entry = await self.upload(buffer.getvalue())
+        self.assertTrue(entry["qa"]["cutout_warning"])
+        self.assertFalse(entry["qa"]["passed"])
+        self.assertEqual(entry["qa"]["transparent_ratio"], 0)
+        for route in ("/export", "/atlas"):
+            response = await self.http.post(self.url + route, json={"selected": {"icon_key": 1}})
+            self.assertEqual(response.status_code, 400)
+        before = (self.directory / "run-meta.json").read_bytes()
+        edit = await self.http.post(self.endpoint+"/edit", json={"png": encoded(sprite((6, 6))), "index": 1})
+        self.assertEqual(edit.status_code, 400)
+        self.assertIn("透明轮廓", edit.json()["detail"])
+        self.assertEqual((self.directory / "run-meta.json").read_bytes(), before)
+
+    async def test_web_and_cli_share_ground_shadows_but_keep_pngs_unmodified(self):
+        from studio.pack_gen.pipeline import composite
+        self.order["slots"] = [
+            dict(id="sky", kind="background", logical_size=[48, 32]),
+            dict(id="hero", kind="character", logical_size=[8, 8]),
+            dict(id="bag", kind="prop", logical_size=[8, 8]),
+            self.slot,
+        ]
+        await self.job(import_only=True)
+        image = Image.new("RGBA", (8, 8))
+        image.paste("#101010", (3, 0, 5, 8))
+        image.paste("#101010", (0, 2, 8, 4))
+        content = io.BytesIO()
+        image.save(content, "PNG")
+        entries = {"sky": await self.upload(sprite((48, 32), "#e04050"), "sky"),
+                   "hero": await self.upload(content.getvalue(), "hero"),
+                   "bag": await self.upload(content.getvalue(), "bag"),
+                   "icon_key": await self.upload()}
+        result = (await self.http.get(self.url)).json()
+        layout = result["spec"]["layout"]
+        self.assertEqual(set(layout["grounded"]), {"hero", "bag"})
+        for item in result["meta"]["candidates"]:
+            self.assertEqual(item["shadow_rows"], entries[item["slot"]]["shadow_rows"])
+            self.assertEqual(bool(item["shadow_rows"]), item["slot"] in ("hero", "bag"))
+        preview = self.directory / "composite_preview8x.png"
+        composite(self.directory, entries, layout, shadows=False)
+        with Image.open(preview) as frame:
+            off = frame.copy()
+        preview.unlink()
+        composite(self.directory, entries, layout)
+        with Image.open(preview) as on:
+            for key in ("hero", "bag", "icon_key"):
+                foot = layout["positions"][key]
+                xy = (foot["x"] * 8, foot["y"] * 8)
+                self.assertEqual(on.getpixel(xy) != off.getpixel(xy), key != "icon_key")
+                self.assertEqual(on.getpixel(xy), on.getpixel((xy[0]+7, xy[1]+7)))
+        for entry in entries.values():
+            png = (self.directory / entry["pixel_path"]).read_bytes()
+            self.assertEqual(hashlib.sha256(png).hexdigest(), entry["pixel_sha256"])

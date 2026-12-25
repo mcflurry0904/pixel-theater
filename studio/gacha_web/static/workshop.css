@@ -31,13 +31,18 @@ input,progress {accent-color:var(--mint)}
 .upload {margin-left:auto}
 .upload svg {width:17px;height:17px}
 .dropzone {
-  width:100%;height:165px;flex-direction:column;border:1px dashed #41506b;
-  background:var(--well);color:#bbc9d9;font-size:13px
+  min-height:165px;display:grid;align-content:center;text-align:center;gap:15px;
+  border:1px dashed #41506b;border-radius:10px;padding:12px 4px;
+  background:var(--well);color:var(--muted);font-size:12px;margin-bottom:12px
 }
-.dropzone:hover,.dropping {background:#1b3432;color:var(--mint);border-color:var(--mint)}
+.dropzone small {color:#d4dfef;font-size:13px}
+.empty-actions {display:flex;justify-content:center;gap:7px;flex-wrap:wrap}
+.empty-actions button {height:34px;font-size:12px;padding:0 8px;gap:4px}
+.empty-actions svg {width:14px;height:14px}
+section:has(>.dropzone:not([hidden])) .slot-head button {display:none}
 .dropping {outline:2px dashed var(--mint);outline-offset:2px;border-radius:8px}
-.dropzone small {color:var(--muted)}
-.dropzone svg {width:24px;height:24px;margin-bottom:6px}
+.dropping .dropzone {background:#1b3432;color:var(--mint);border-color:var(--mint)}
+.qa-warning {flex-basis:100%;overflow-wrap:anywhere;color:#ffba86}
 .card-wrap {position:relative;min-width:0}
 .edit {
   position:absolute;right:9px;top:116px;font-size:12px;gap:5px;
@@ -48,7 +53,7 @@ input,progress {accent-color:var(--mint)}
 .art img {max-width:100%;max-height:100%;object-fit:contain}
 
 /* Shared scrollable dialogs. Keep submit controls and any errors visible. */
-body:has(dialog[open]) {overflow:hidden}
+body:has(dialog[open]:not(.inline)) {overflow:hidden}
 .work-dialog {
   --space:22px;
   width:min(850px,95vw);padding:0;max-height:94dvh;overflow:hidden
@@ -73,28 +78,76 @@ body:has(dialog[open]) {overflow:hidden}
 .tabs.row {padding:3px;background:var(--well);border-radius:8px;gap:2px}
 .tabs button {font-size:13px;color:#adb7c6;padding:5px 12px}
 .tabs button[aria-pressed=true] {color:var(--mint);background:#234038}
-#order-prompt {height:42px;font-size:15px}
-#plan {height:42px;color:var(--mint)}
+body:has(#order.inline[open]) {
+  background:radial-gradient(ellipse at 50% 27%,#16302c66,transparent 60%),
+    radial-gradient(#272f39 1px,transparent 1px) 0 0 / 20px 20px
+}
+body:has(#order.inline[open]) .export-wrap {display:none}
+#order.inline[open] {position:relative;inset:auto;margin:clamp(16px,11vh,110px) auto 40px;max-height:none}
+#order.inline .dialog-head {display:none}
+#order[data-phase=start] {width:min(780px,95vw)}
+#order[data-phase=start] .dialog-content {
+  background:radial-gradient(ellipse at center top,#213e427a,transparent 55%)
+}
+#order[data-phase=start] #slot-heading,#order[data-phase=start] #order-slots,
+#order[data-phase=review] :is(.hero-intro,#hero-examples) {display:none}
+.hero-intro {text-align:center;margin:10px 0 25px}
+.hero-intro h2 {justify-content:center;font-size:clamp(22px,4vw,28px);font-weight:750}
+.hero-intro p {color:#b2bece;margin:7px auto 0}
+.mascot {position:relative;width:80px;margin:0 auto 13px}
+.mascot::before,.mascot::after {
+  content:"";position:absolute;left:-28px;top:20px;width:4px;height:4px;background:var(--mint);
+  box-shadow:-4px 0 var(--mint),4px 0 var(--mint),0 4px var(--mint),0 -4px var(--mint),
+    -40px 24px #7a8dff,12px 44px #ffa56d
+}
+.mascot::after {left:104px;top:42px;transform:rotate(180deg)}
+#order #order-prompt {height:46px;font-size:15px;padding:0 14px}
+#plan,#launch {height:46px;padding:0 20px;font-size:15px}
+#order[data-phase=review] #plan {color:var(--mint);background:#234038;box-shadow:none}
+#hero-examples {display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:17px 0 0;font-size:12px;color:var(--muted)}
+.example-prompt {font-size:12px;background:#212837;padding:5px 9px;color:#c6d0e3;border-color:#313a4a;border-radius:6px}
+.example-prompt:hover {color:var(--mint);border-color:#437768}
+.example-prompt svg {width:15px;height:15px;color:#87d7bd}
+.example-prompt:nth-child(3) svg {color:#c6aeff}
+.example-prompt:nth-child(4) svg {color:#ffbd87}
+#visual-order .sub-head {margin:20px 0 12px}
+#order[data-phase=start] #visual-order {display:contents}
+#order[data-phase=start] .dialog-content {display:grid;grid-template-columns:minmax(0,1fr) auto}
+#hero,#advanced {grid-column:1/-1}
+#order[data-phase=start] #visual-order .sub-head {grid-column:2;grid-row:2;margin:20px 0 0 12px}
+.order-settings {display:flex;align-items:center;gap:20px;flex-wrap:wrap;margin-top:20px}
+#order .order-settings label {display:flex;align-items:center;gap:10px;white-space:nowrap;font-size:13px;color:#bfc9da}
+.order-settings select {font-size:13px}
+#advanced {margin-top:14px;border-top:1px solid var(--stroke)}
+#advanced summary {cursor:pointer;color:#aeb9ca;font-size:13px;padding-top:12px}
+#advanced summary:hover {color:var(--mint)}
+#advanced[open] summary {margin-bottom:14px}
+#estimate {font-size:13px}
 .style-pack,.production,.order-top,.order-bottom,.library-filters {
   display:grid;align-items:end;gap:11px;grid-template-columns:repeat(4,minmax(0,1fr))
 }
-.style-pack {border-bottom:1px solid var(--stroke);padding:8px 0 18px;margin-bottom:14px}
+.style-pack {padding:8px 0}
 .wide {grid-column:span 2}
 .check.row {justify-content:flex-start;height:36px;color:#bdc7d8;font-size:13px}
 .check input {height:16px;width:16px}
 #order-slots {display:grid;gap:10px}
-.order-slot {padding:10px 12px 12px;border:1px solid #343e50;background:#1d232f;border-radius:9px}
-.order-top {grid-template-columns:98px 1fr 1.35fr 74px 74px 64px}
-.order-bottom {display:flex;margin-top:8px}
-.order-bottom label {flex:1}
-.order-bottom label:first-child {flex:3}
+.order-slot {min-width:0;padding:9px 12px;border:1px solid #343e50;background:#1d232f;border-radius:9px}
+.order-top {grid-template-columns:76px minmax(0,1fr) repeat(3,32px);gap:6px}
+.order-top select {font-size:13px;padding:0 6px;height:32px;background:#273447;color:#bfdfff;border-color:#374a62}
+.order-top [aria-expanded=true] svg {transform:rotate(180deg)}
+#order .order-slot :is(.slot-name,.slot-description) {height:32px;padding:0 6px;background:transparent;border-color:transparent}
+#order .order-slot :is(.slot-name,.slot-description):hover {background:#12162088;border-color:#353e50}
+#order .order-slot .slot-name {font-size:15px;font-weight:650}
+#order .order-slot .slot-description {font-size:13px;color:#b9c6da;text-overflow:ellipsis}
+.order-bottom {margin-top:8px;grid-template-columns:repeat(6,minmax(0,1fr))}
+.order-bottom label:first-child,.order-bottom label.check {grid-column:span 2}
 #order-json {margin:0 0 10px;min-height:35vh;font:13px/1.6 var(--mono);white-space:pre}
 .production {margin-bottom:14px;grid-template-columns:repeat(auto-fit,minmax(124px,1fr))}
 #order-count {margin-left:7px}
 #progress {width:100%;margin:12px 0}
 #progress-list {margin:0 0 22px}
 #progress-list .row {border-bottom:1px solid var(--stroke);padding:8px 0}
-#progress-list strong {font:13px var(--mono);overflow-wrap:anywhere}
+#progress-list strong {font-size:13px;overflow-wrap:anywhere}
 #progress-list small {white-space:nowrap}
 
 /* Micro editor. Grid and alpha checkerboard are CSS overlays only. */
@@ -138,7 +191,6 @@ body:has(dialog[open]) {overflow:hidden}
 @media (min-width:761px) {
   .style-pack {grid-template-columns:repeat(12,minmax(0,1fr))}
   .style-pack label {grid-column:span 2}
-  .style-pack label:nth-child(-n+3) {grid-column:span 3}
   .style-pack label.wide {grid-column:span 6}
   .style-pack label.check {grid-column:span 2}
 }
@@ -162,9 +214,17 @@ body:has(dialog[open]) {overflow:hidden}
   #mode {padding:0 5px}
   .zoom button {min-width:32px}
   .style-pack {grid-template-columns:repeat(2,minmax(0,1fr))}
-  .order-top {grid-template-columns:1fr 1fr 1fr}
-  .order-bottom {flex-wrap:wrap}
-  .order-bottom label:first-child {flex-basis:100%}
+  .order-bottom {grid-template-columns:repeat(4,minmax(0,1fr))}
+  .order-bottom label.check {grid-column:span 3}
+  .order-settings {gap:10px}
+  #order .order-settings label {flex:1;display:grid;gap:6px}
+  #order.inline[open] {margin:18px auto}
+  #order.inline .dialog-content {overflow:visible}
+  .hero-intro {margin:6px 0 18px}
+  #hero-examples {gap:6px}
+  #hero-examples span {display:none}
+  .hero-intro p {font-size:13px}
+  #plan,#launch {padding:0 12px}
   .production {grid-template-columns:repeat(auto-fit,minmax(90px,1fr));gap:8px}
   .work-dialog {--space:14px}
   .work-dialog .primary,.work-dialog .button {padding:0 10px}
@@ -191,6 +251,24 @@ body:has(dialog[open]) {overflow:hidden}
   .work-dialog .dialog-head {padding-top:7px;padding-bottom:7px}
   .dialog-content,.dialog-foot {padding-top:10px;padding-bottom:10px}
   .order-slot {padding:8px}
+  #order[data-phase=start] .dialog-content {display:block}
+  #order[data-phase=start] #visual-order .sub-head {margin:0}
+  #order[data-phase=start] #visual-order {display:flex;flex-direction:column;gap:10px;align-items:flex-end}
+  #hero {width:100%}
+  #order[data-phase=start] .order-settings {margin-top:6px}
+  .order-top {grid-template-columns:68px minmax(0,1fr) repeat(3,28px);gap:3px}
+  .order-top .icon {width:28px}
+  #order[data-phase=start] .plan-box {flex-direction:column;align-items:stretch}
+  #order #order-prompt {padding:0 9px;font-size:14px}
+  #order[data-phase=review] #plan svg {display:none}
+  #order[data-phase=review] #plan {font-size:13px}
+  #launch {height:40px;padding:0 11px;font-size:14px}
+  #estimate {font-size:12px}
+  #order .dialog-foot {flex-wrap:wrap}
+  #estimate {flex:1 0 55%}
+  #hero-examples .example-prompt {padding:5px;font-size:11px;gap:4px}
+  .empty-actions svg {display:none}
+  .empty-actions button {padding:0 5px}
   .tabs button {padding:4px 8px;font-size:12px}
   .edit-tools.row {gap:3px}
   #edit-zoom {padding:0 4px;font-size:12px}

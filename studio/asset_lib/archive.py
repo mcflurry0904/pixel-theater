@@ -150,10 +150,12 @@ def _asset(archive, manifest, key, slot, palette):
     with Image.open(io.BytesIO(png), formats=["PNG"]) as image:
         logical = image.convert("RGBA")
     preview = logical.resize((w * SCALE, h * SCALE), Image.Resampling.NEAREST)
-    report = inspect_output(logical, preview, palette)
+    cutout = (slot.get("require_cutout") is True or qa.get("require_cutout") is True or
+              (slot.get("remove_bg") is True and kind not in ("background", "tile")))
+    report = inspect_output(logical, preview, palette, require_cutout=cutout)
     if kind == "tile":
         report["tile"] = tile_check(logical)
-    if not report["passed"] or any(qa[k] != v for k, v in report.items() if k in qa):
+    if not report["passed"] or any(qa.get(k) != v for k, v in report.items() if cutout or k in qa):
         raise ValidationError("PNG 实际像素未通过 QA 复检或报告不符")
 
     return {

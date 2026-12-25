@@ -5,6 +5,7 @@ import io
 import json
 import re
 import stat
+import warnings
 from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
@@ -84,6 +85,14 @@ def pixel_core(directory, raw, slot, palette):
     name = spec["palette"] if spec else str(palette)
     size = tuple(slot["logical_size"])
     foreground = slot["kind"] not in ("background", "tile")
+    remove_bg = slot.get("remove_bg", foreground)
+    cutout = foreground and remove_bg
+    notices = []
+
+    def notify(message):
+        notices.append(message)
+        warnings.warn(message, RuntimeWarning, stacklevel=2)
+
     with Image.open(raw, formats=["PNG", "JPEG"]) as source:
         if slot.get("exact"):
             logical = source.convert("RGBA")
@@ -97,7 +106,9 @@ def pixel_core(directory, raw, slot, palette):
                 size = tuple(max(1, round(n * ratio)) for n in source.size)
             logical = normalize(
                 ImageOps.exif_transpose(source), size, colors,
-                remove_bg=slot.get("remove_bg", foreground), trim=slot.get("trim", foreground),
+                remove_bg=remove_bg, trim=slot.get("trim", foreground),
+                keep_main_component=cutout and slot.get("keep_main_component", slot["kind"] in ("character", "prop", "icon")),
+                segment=cutout and slot.get("segment", False), on_warning=notify,
                 tolerance=look.get("bg_tolerance", 64), resample=look.get("resample", "nearest"),
                 despeckle=look.get("despeckle", False), outline=look.get("outline") if foreground else None,
             )
@@ -113,13 +124,14 @@ def pixel_core(directory, raw, slot, palette):
     with paths["preview_path"].open("xb") as out:
         preview.save(out, format="PNG")
     del preview
-    qa = verify_files(paths["pixel_path"], paths["preview_path"], colors)
+    qa = verify_files(paths["pixel_path"], paths["preview_path"], colors, require_cutout=cutout)
     qa["palette"] = name if name in PALETTES else "palette.json"
     if slot["kind"] == "tile":
         qa["tile"] = tile_check(logical)
     with paths["qa_path"].open("x", encoding="utf-8") as out:
         json.dump(qa, out, ensure_ascii=False, indent=2)
     return {**{k: p.relative_to(directory).as_posix() for k, p in paths.items()},
+            **({"warnings": notices} if notices else {}),
             "pixel_sha256": sha256(paths["pixel_path"].read_bytes()),
             "preview_sha256": sha256(paths["preview_path"].read_bytes()), "qa": qa}
 
@@ -134,5 +146,7 @@ def certify(directory, slot, spec, entry, content, exact_size=None, *, processor
         slot = dict(slot, logical_size=exact_size, exact=True)
     entry.update(processor(directory, raw, slot, spec))
     if exact_size is not None and not entry["qa"]["passed"]:
+        if entry["qa"].get("cutout_warning"):
+            raise PackError("前景缺少透明轮廓或四边被占满，请先去背再保存")
         raise PackError("逻辑像素复检失败，请检查透明度、色板、Mixels 和空图")
     return entry

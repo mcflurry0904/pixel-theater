@@ -5,10 +5,16 @@ const dialog=$('order')
 const field=(type,label)=>'<label>'+label+'<input type="'+type+'"></label>'
 const rows=() => [...$('order-slots').children]
 const intValue=id=>$(id).valueAsNumber
-const error=text=>notice('order-notice',text)
+function error(text) {
+  if (text==='缺少环境变量 VOLCENGINE_API_KEY')
+    text+='。请在仓库根目录的 .env 中填写密钥并重启启动器。也可选择「手动导入」，添加槽位后上传 PNG。'
+  notice('order-notice',text)
+}
 
 export function orders(openRun, getStyles) {
   let styles, draft={}, editingJson=false, busy=false, job=null, preset
+  let labels=new Map()
+  const planText=$('plan').querySelector('span'), launchText=$('launch').querySelector('span')
 
   function setBusy(value) {
     busy=value
@@ -26,13 +32,16 @@ export function orders(openRun, getStyles) {
     const row=document.createElement('div')
     row.className='order-slot'
     row.innerHTML='<div class="order-top"><select aria-label="素材类型"></select>'+
-      field('text','名称')+field('text','槽位 ID')+field('number','宽')+field('number','高')+
-      '<div><button class="icon" title="复制槽位">'+icon('copy')+'</button>'+
-      '<button class="icon" title="删除槽位">'+icon('trash')+'</button></div></div>'+
-      '<div class="order-bottom">'+field('text','素材描述')+field('text','分组')+
-      field('text','状态')+field('number','帧数')+'</div>'
+      '<input aria-label="素材名称" class="slot-name">'+
+      '<button class="icon" title="槽位设置" aria-expanded="false">'+icon('down')+'</button>'+
+      '<button class="icon" title="复制槽位">'+icon('copy')+'</button>'+
+      '<button class="icon" title="删除槽位">'+icon('trash')+'</button></div>'+
+      '<input aria-label="素材描述" class="slot-description">'+
+      '<div class="order-bottom" hidden>'+field('text','槽位 ID')+field('number','宽')+field('number','高')+
+      field('text','分组')+field('text','状态')+field('number','帧数')+
+      '<label class="check row"><input type="checkbox">主体分割（需安装 rembg）</label></div>'
     const type=row.querySelector('select')
-    const [label,id,w,h,desc,group,state,frames]=row.querySelectorAll('input')
+    const [label,desc,id,w,h,group,state,frames,segment]=row.querySelectorAll('input')
     options(type,styles.kinds.map(k=>[k,kinds[k]||k]),item.kind||'icon')
     const setSize=size=>{[w.value,h.value]=size}
     setSize(item.logical_size || defaults(type.value))
@@ -42,8 +51,12 @@ export function orders(openRun, getStyles) {
     id.pattern='[a-z][a-z0-9]*(_[a-z0-9]+)*'
     label.value=item.label||''
     label.placeholder=kinds[type.value]
-    desc.value=item.description || item.prompt || ''
+    const original=item.description || item.prompt || ''
+    desc.value=item.summary || original
+    desc.title=original
+    desc.oninput=()=>{desc.title=desc.value===item.summary ? original : desc.value}
     desc.placeholder='外观、动作或用途'
+    segment.checked=Boolean(item.segment)
     group.value=item.group||''
     state.value=item.state||''
     frames.value=item.frames||1
@@ -51,6 +64,7 @@ export function orders(openRun, getStyles) {
     function configure() {
       const kind=type.value
       const sequence=['overlay','vfx'].includes(kind)
+      segment.parentElement.hidden=!['character','prop','icon'].includes(kind) && !item.remove_bg
       group.parentElement.hidden=!sequence && kind!=='character' && !item.group
       state.parentElement.hidden=kind!=='character' && !item.state
       frames.parentElement.hidden=!sequence && item.frames===undefined
@@ -64,8 +78,11 @@ export function orders(openRun, getStyles) {
     }
     row.read=()=>{
       const result={...item,id:id.value.trim(),label:label.value.trim()||kinds[type.value],
-        description:desc.value.trim()||label.value.trim()||$('order-prompt').value.trim()||kinds[type.value],
+        description:desc.value.trim()||label.value.trim()||kinds[type.value],
         kind:type.value,logical_size:[Number(w.value),Number(h.value)]}
+      if (item.summary && desc.value===item.summary) result.description=original||item.summary
+      else delete result.summary
+      if (item.segment!==undefined || segment.checked) result.segment=!segment.parentElement.hidden && segment.checked
       for (const input of [group,state,frames]) {
         const key=input===group?'group':input===state?'state':'frames'
         delete result[key]
@@ -82,7 +99,12 @@ export function orders(openRun, getStyles) {
     type.onchange=()=>{configure();setSize(defaults(type.value));estimate()}
     id.value=copyAfter?'':item.id||''
     configure()
-    const [copy,remove]=row.querySelectorAll('button')
+    const [toggle,copy,remove]=row.querySelectorAll('button')
+    toggle.onclick=()=>{
+      const settings=row.querySelector('.order-bottom')
+      settings.hidden=!settings.hidden
+      toggle.setAttribute('aria-expanded',!settings.hidden)
+    }
     copy.onclick=()=>add(row.read(),row)
     remove.onclick=()=>{row.remove();estimate()}
     if (copyAfter) copyAfter.after(row)
@@ -121,12 +143,26 @@ export function orders(openRun, getStyles) {
       config.outline=base.outline
     return config
   }
-  const read=()=>({...draft, prompt:$('order-prompt').value.trim() || '手工素材订单',
-    style:$('order-style').value.trim()||'clean pixel art',style_pack:stylePack(),candidates:intValue('candidates'),slots:rows().map(el=>el.read())})
+  function read() {
+    const order={...draft, prompt:$('order-prompt').value.trim() || '手工素材订单',
+      style_pack:stylePack(),candidates:intValue('candidates'),slots:rows().map(el=>el.read())}
+    const art=$('order-style').value.trim(), scene=$('order-scene').value.trim()
+    // Preserve legacy mixed style text for the server's compatibility filter.
+    if (draft.art_direction || art!==draft.style) {
+      delete order.style
+      if (art) order.art_direction=art
+      else delete order.art_direction
+    }
+    if (scene) order.scene_context=scene
+    else delete order.scene_context
+    return order
+  }
 
   function showJson(value) {
     editingJson=value
     $('visual-order').hidden=value
+    $('preset-label').hidden=value
+    $('custom-style').hidden=value
     $('text-order').hidden=!value
     $('slots-tab').setAttribute('aria-pressed',!value)
     $('json-tab').setAttribute('aria-pressed',value)
@@ -157,8 +193,9 @@ export function orders(openRun, getStyles) {
       throw Error('请使用 [宽, 高] 设置 logical_size')
     draft=order
     $('order-prompt').value=order.prompt||''
-    $('order-style').value=order.style||''
-    $('candidates').value=order.candidates??1
+    $('order-style').value=order.art_direction||order.style||''
+    $('order-scene').value=order.scene_context||''
+    $('candidates').value=order.candidates??2
     $('order-tolerance').value=config.bg_tolerance??64
     options($('order-palette'),[...Object.keys(styles.palettes).map(k=>[k,k]),['custom','自定义…']],
       custom?'custom':config.palette||'endesga32')
@@ -166,7 +203,8 @@ export function orders(openRun, getStyles) {
     $('order-palette').onchange()
     $('order-view').value=config.perspective||'side_view'
     preset=config.grid_preset||'crisp'
-    options($('order-grid'),Object.keys(styles.presets).map(k=>[k,k]),preset)
+    const names={crisp:'清晰 · Crisp',retro:'复古 · Retro'}
+    options($('order-grid'),Object.keys(styles.presets).map(k=>[k,names[k]||k]),preset)
     $('order-sampling').value=config.resample||'nearest'
     $('order-clean').checked=Boolean(config.despeckle)
     $('order-outline').value=config.outline && config.outline!=='auto'?'custom':config.outline||''
@@ -187,7 +225,16 @@ export function orders(openRun, getStyles) {
   }
   $('slots-tab').onclick=$('apply-json').onclick=()=>{
     if (!editingJson) return
-    try {populate(parseJson())} catch (e) {error(e.message)}
+    try {
+      populate(parseJson())
+      $('order-body').querySelector('.dialog-content').scrollTop=0
+    } catch (e) {
+      $('advanced').open=true
+      error(e.message)
+    }
+  }
+  $('advanced').ontoggle=()=>{
+    if (editingJson && !$('advanced').open) $('apply-json').click()
   }
   $('save-json').onclick=()=>{
     try {
@@ -195,10 +242,13 @@ export function orders(openRun, getStyles) {
       download(blob,'order.json')
     } catch(e) {error(e.message)}
   }
-  $('new-draft').onclick=()=>{
-    $('produce-mode').value='import'
+  function reset() {
+    $('produce-mode').value='generate'
+    $('advanced').open=false
     populate({slots:[]})
+    $('order-prompt').focus()
   }
+  $('new-draft').onclick=reset
   // Keep the estimate and submitted count in sync in both editing modes.
   $('order-json').oninput=()=>{
     try {
@@ -223,36 +273,65 @@ export function orders(openRun, getStyles) {
     let slots
     try {slots=(editingJson?parseJson():read()).slots}
     catch {slots=null}
-    if (!Array.isArray(slots)) {$('estimate').textContent='请填写有效的订单清单'; return}
+    const ready=Array.isArray(slots) && slots.length>0
+    dialog.dataset.phase=ready?'review':'start'
+    $('launch').hidden=!ready
+    launchText.textContent=mode==='import'?'创建导入批次':mode==='reuse-only'?'确认复用':'确认生成'
+    planText.textContent=ready?'重新拆单':online?'生成像素套图':'智能拆单'
+    $('estimate').classList.remove('error')
+    if (!ready) {
+      $('estimate').textContent=editingJson?'请填写有效的订单清单':
+        mode==='import'?'添加槽位后即可上传 PNG。智能拆单会消耗文本额度。':
+        '智能拆单仅消耗文本额度，确认前不会生图。'
+      return
+    }
     const count=slots.reduce((sum,s)=>sum+(Number(s?.frames)||1),0)
     const total=count*intValue('candidates')
     $('order-count').textContent=count+' 项'
     const budget=intValue('budget'), ceiling=Number($('budget').max)
     if (online && (!Number.isFinite(total) || !Number.isFinite(budget))) {
-      $('estimate').textContent='请填写有效的预算和候选数。'
+      $('estimate').textContent='请在高级选项填写预算和候选数。'
       return
     }
     const amount=reuse?Math.min(budget,total):total
     const over=online && (amount>budget || budget>ceiling)
-    $('estimate').textContent=mode==='import'?'新建空批次，稍后逐槽导入。不会请求生图。':
-      mode==='reuse-only'?'只查库复用，不会请求生图。':
-      (reuse?'先查库。':'')+count+' 项，最多生成 '+amount+' 张，服务器上限 '+ceiling+' 张。'+
-      (over?'已超预算，请调整。':'生成会消耗额度。')
+    $('estimate').textContent=mode==='import'?'生成 0 张，创建后逐项上传 PNG。':
+      mode==='reuse-only'?'生成 0 张，仅从资产库复用。':
+      (reuse?'优先查库，最多生成 ':count+' 项 × 每项 '+intValue('candidates')+' 张，预计生成 ')+amount+' 张。'+
+      (over?'超出预算，请在高级选项中调整。':'将消耗生图额度。')
     $('estimate').classList.toggle('error',over)
   }
   $('order-body').addEventListener('input',estimate)
+  for (const button of document.querySelectorAll('.example-prompt')) {
+    button.onclick=()=>{
+      $('order-prompt').value=button.textContent.trim()
+      $('order-prompt').focus()
+      error('')
+    }
+  }
+  $('order-prompt').onkeydown=e=>{
+    if (e.key==='Enter' && !e.isComposing) $('plan').click()
+  }
   $('plan').onclick=async()=>{
     if (busy) return
     const prompt=$('order-prompt').value.trim()
     if (!prompt) {error('请先输入订单提示词');return}
     setBusy(true)
+    planText.textContent='正在智能拆单…'
     notice('order-notice','正在规划素材清单…',false)
     try {
       const r=await request('/orders/plan',{prompt,style_pack:stylePack(),candidates:intValue('candidates')})
-      populate(await r.json())
-      notice('order-notice','拆单完成，请检查槽位和生产方式。',false)
+      const order=await r.json()
+      if (!order.slots?.length) throw Error('智能拆单未返回素材，请调整提示词后重试')
+      // Explicit art direction and setting override the planner independently.
+      if ($('order-style').value.trim() && !draft.slots.length) order.art_direction=$('order-style').value.trim()
+      if ($('order-scene').value.trim() && !draft.slots.length) order.scene_context=$('order-scene').value.trim()
+      populate(order)
+      $('advanced').open=false
+      $('order-body').querySelector('.dialog-content').scrollTop=0
+      dialog.scrollIntoView({block:'nearest'})
     } catch(e) {error(e.message)}
-    finally {setBusy(false)}
+    finally {setBusy(false);estimate()}
   }
 
   function back() {
@@ -276,14 +355,15 @@ export function orders(openRun, getStyles) {
     $('progress').max=total||1
     if (total) $('progress').value=done
     else $('progress').removeAttribute('value')
-    $('new-order').querySelector('span').textContent=state
+    $('new-order').querySelector('span').textContent='查看进度'
     const list=$('progress-list')
     list.replaceChildren()
     for (const row of details) {
       const line=document.createElement('div')
       line.className='row'
       const label=document.createElement('strong'), detail=document.createElement('small')
-      label.textContent=row.slot
+      label.textContent=labels.get(row.slot)||row.slot
+      label.title=row.slot
       detail.textContent=(states[row.status]||row.status)+' · '+row.done+'/'+row.total+' · QA '+row.passed
       line.append(label,detail)
       list.append(line)
@@ -329,6 +409,7 @@ export function orders(openRun, getStyles) {
       error('')
       const r=await request('/orders',payload)
       job=await r.json()
+      labels=new Map(order.slots.map(slot=>[slot.id,slot.label]))
       $('order-title').textContent='订单进度'
       $('order-body').hidden=true
       $('progress-body').hidden=false
@@ -340,16 +421,30 @@ export function orders(openRun, getStyles) {
     finally {setBusy(false)}
   }
 
-  $('new-order').onclick=async()=>{
-    dialog.showModal()
-    if (styles) return
+  async function start(inline=false) {
+    if (busy) return
+    if (!dialog.open) {
+      dialog.classList.toggle('inline',inline)
+      if (inline) dialog.show()
+      else dialog.showModal()
+    }
+    if (job) return
     try {
       setBusy(true)
       styles=await getStyles()
       $('budget').max=styles.max_images??40
       $('budget').value=Math.min(40,Number($('budget').max))
-      populate({slots:[{kind:'icon'}]})
-    } catch(e) {error(e.message)}
+      reset()
+    } catch(e) {
+      error(e.message)
+      $('order-body').hidden=true
+    }
     finally {setBusy(false)}
+    if (styles) {
+      $('order-body').hidden=false
+      $('order-prompt').focus({preventScroll:true})
+    }
   }
+  $('new-order').onclick=()=>start()
+  return ()=>start(true)
 }

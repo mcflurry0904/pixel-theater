@@ -27,6 +27,11 @@ def arguments():
     p.add_argument("--candidates", type=int, choices=range(1, 9), help="每槽生图数，默认 2")
     p.add_argument("--budget", type=int, default=40, help="整单最多实际生图张数，默认 40")
     p.add_argument("--palette", help="内置色板名或 JSON 文件")
+    p.add_argument("--outline", help="前景 1px 描边，auto 使用当前色板最暗色，也可传十六进制 RGB")
+    p.add_argument("--segment", action="store_true",
+                   help="为去背前景启用可选 rembg 主体分割，不可用时警告并回退色键")
+    p.add_argument("--keep-main-component", action=argparse.BooleanOptionalAction,
+                   help="清理孤立小块，角色、道具和图标默认启用")
     p.add_argument("--perspective", choices=VIEWS)
     p.add_argument("--grid-preset", choices=GRID_PRESETS)
     p.add_argument("--seed", type=int, default=42)

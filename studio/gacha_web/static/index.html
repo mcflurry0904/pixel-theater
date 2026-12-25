@@ -51,6 +51,7 @@
             <button id="fit" title="以整数倍显示完整画面">适应</button>
             <button data-zoom="4">4×</button><button data-zoom="6">6×</button><button data-zoom="8">8×</button>
           </div>
+          <button class="icon" id="shadows" aria-pressed="true" title="接触阴影" aria-label="接触阴影"><i data-icon="shadow"></i></button>
           <button class="icon" title="显示像素网格" aria-pressed="false" id="grid"><i data-icon="grid"></i></button>
           <button class="icon" title="展开舞台" id="expand"><i data-icon="expand"></i></button>
         </div>
@@ -120,62 +121,80 @@
     </div>
   </form>
 </dialog>
-<dialog id="order" class="work-dialog">
+<dialog id="order" class="work-dialog" aria-labelledby="order-title">
   <div class="dialog-head row">
     <h2><i data-icon="cards"></i><span id="order-title">新建订单</span></h2>
     <button class="icon" title="关闭订单" data-close><i data-icon="close"></i></button>
   </div>
   <div id="order-body">
     <section class="dialog-content">
-      <div class="row sub-head">
-        <div class="tabs row">
-          <button id="slots-tab" aria-pressed="true">槽位清单</button>
-          <button id="json-tab" aria-pressed="false">订单 JSON</button>
-        </div>
-        <button id="new-draft" class="text-btn"><i data-icon="plus"></i>清空草稿</button>
-      </div>
       <div id="visual-order">
-        <div class="plan-box row">
-          <input id="order-prompt" aria-label="订单提示词" placeholder="用一句话描述素材，如「森林小屋的四枚背包图标」">
-          <button class="button" id="plan" title="调用文本模型生成清单，消耗文本额度"><i data-icon="spark"></i><span>智能拆单</span></button>
+        <div id="hero">
+          <div class="hero-intro">
+            <div class="mascot" aria-hidden="true"><img src="/static/mark.svg" alt="" width="80" height="80"></div>
+            <h2>今天想画点什么？</h2>
+            <p>用一句话描述素材，智能拆单后再确认生成。</p>
+          </div>
+          <div class="plan-box row">
+            <input id="order-prompt" aria-label="订单提示词" maxlength="4096" placeholder="试试「夏日的汽水铺、店员和一瓶冰汽水」">
+            <button class="primary" id="plan" title="智能拆单会消耗文本额度，确认后才会生图"><i data-icon="spark"></i><span>生成像素套图</span></button>
+          </div>
+          <div id="hero-examples" aria-label="示例提示词">
+            <span>试一试</span>
+            <button class="example-prompt"><i data-icon="view"></i>深夜加班的复古办公室</button>
+            <button class="example-prompt"><i data-icon="person"></i>森林小巫师和她的黑猫</button>
+            <button class="example-prompt"><i data-icon="box"></i>四枚水果背包图标</button>
+          </div>
         </div>
-        <p class="muted">智能拆单会调用文本模型并替换当前清单。也可直接添加槽位，或粘贴订单 JSON。</p>
-        <div class="style-pack">
-          <label class="wide">画风<input id="order-style" placeholder="色彩、光照、年代感"></label>
+        <div class="row sub-head">
+          <h3 id="slot-heading">素材清单 <small id="order-count"></small></h3>
+          <button id="add-slot" class="text-btn"><i data-icon="plus"></i>添加槽位</button>
+        </div>
+        <div id="order-slots"></div>
+      </div>
+      <div class="order-settings">
+        <label id="preset-label">风格预设<select id="order-grid"></select></label>
+        <label>生产方式<select id="produce-mode"><option value="generate" selected>在线生成</option><option value="import">手动导入</option><option value="reuse">优先复用</option><option value="reuse-only">只查资产库</option></select></label>
+      </div>
+      <details id="advanced">
+        <summary>高级选项</summary>
+        <div class="production">
+          <label>通道<select id="provider"><option value="volc">火山方舟</option><option value="hf">Hugging Face</option><option value="colab">Colab</option></select></label>
+          <label>每项候选数<input id="candidates" type="number" min="1" max="8" value="2"></label>
+          <label>生图上限<input id="budget" type="number" min="0" value="40"></label>
+          <label id="similarity" hidden>复用阈值<input id="threshold" type="number" min="0" max="1" step=".01" value=".9"></label>
+        </div>
+        <div class="row sub-head">
+          <div class="tabs row">
+            <button id="slots-tab" aria-pressed="true">画风与处理</button>
+            <button id="json-tab" aria-pressed="false">订单 JSON</button>
+          </div>
+          <button id="new-draft" class="text-btn"><i data-icon="reset"></i>重置订单</button>
+        </div>
+        <div id="custom-style" class="style-pack">
+          <label class="wide">共享画风<input id="order-style" placeholder="只描述光照、阴影、描边和比例"></label>
+          <label class="wide">场景（仅背景）<input id="order-scene" placeholder="建筑、家具与环境装饰"></label>
           <label>色板<select id="order-palette"></select></label>
           <label>视角<select id="order-view"><option value="side_view">侧视图</option><option value="top_down">俯视图</option></select></label>
           <label class="wide" id="custom-colors" hidden>自定义色板<input id="order-colors" placeholder="#ffffff, #242834, #ff7755"></label>
-          <label>网格档位<select id="order-grid"></select></label>
           <label>重采样<select id="order-sampling"><option value="nearest">最近邻</option><option value="center">块中心</option><option value="mode">众数</option></select></label>
           <label>描边<select id="order-outline"><option value="">无描边</option><option value="auto">自动</option><option value="custom">自选颜色</option></select></label>
           <label id="outline-color" hidden>描边颜色<input type="color" id="order-hex" value="#282335"></label>
           <label>去背容差<input id="order-tolerance" type="number" required min="0" max="255" value="64"></label>
-          <label class="check row"><input id="order-clean" type="checkbox">清理孤立杂点</label>
+          <label class="check row wide"><input id="order-clean" type="checkbox">清理孤立杂点</label>
         </div>
-        <div class="row sub-head">
-          <h3>素材槽位 <small id="order-count"></small></h3>
-          <button id="add-slot" class="button"><i data-icon="plus"></i>添加槽位</button>
+        <div id="text-order" hidden>
+          <textarea id="order-json" aria-label="订单 JSON" spellcheck="false"></textarea>
+          <div class="row">
+            <button id="save-json" class="text-btn"><i data-icon="download"></i>下载订单</button>
+            <button id="apply-json" class="button">应用 JSON</button>
+          </div>
         </div>
-        <div id="order-slots"></div>
-        <p class="muted">同组角色首个状态作为主基准，后续按序派生。修改尺寸可覆盖网格档位。</p>
-      </div>
-      <div id="text-order" hidden>
-        <textarea id="order-json" aria-label="订单 JSON" spellcheck="false"></textarea>
-        <div class="row">
-          <button id="save-json" class="text-btn"><i data-icon="download"></i>下载订单</button>
-          <button id="apply-json" class="button">应用 JSON</button>
-        </div>
-      </div>
+      </details>
     </section>
-    <footer class="dialog-foot">
-      <div class="production">
-        <label>生产方式<select id="produce-mode"><option value="import">手动导入</option><option value="generate">在线生成</option><option value="reuse">优先复用</option><option value="reuse-only">只查资产库</option></select></label>
-        <label>通道<select id="provider"><option value="volc">火山方舟</option><option value="hf">Hugging Face</option><option value="colab">Colab</option></select></label>
-        <label>候选数<input id="candidates" type="number" min="1" max="8" value="1"></label>
-        <label>生图上限<input id="budget" type="number" min="0" value="40"></label>
-        <label id="similarity" hidden>复用阈值<input id="threshold" type="number" min="0" max="1" step=".01" value=".9"></label>
-      </div>
-      <div class="row"><span id="estimate" class="muted"></span><button id="launch" class="primary"><i data-icon="play"></i>开炉</button></div>
+    <footer class="dialog-foot row">
+      <span id="estimate" role="status" class="muted"></span>
+      <button id="launch" class="primary" hidden><i data-icon="spark"></i><span>确认生成</span></button>
     </footer>
   </div>
   <section id="progress-body" class="dialog-content" hidden>

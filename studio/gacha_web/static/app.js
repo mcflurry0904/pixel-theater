@@ -95,6 +95,7 @@ async function openRun(id) {
       await Promise.all(meta.candidates.slice(i,i+16).map(prepare))
     if (loadId !== requestId) return
     current = initState(spec,meta)
+    if ($('order').classList.contains('inline')) $('order').close()
     $('empty').hidden = true
     document.querySelector('main').hidden = false
     $('concept').textContent = $('concept').title = spec.prompt
@@ -122,7 +123,10 @@ async function openRun(id) {
     save()
   } catch(error) {
     if (current) message(error.message,true)
-    else $('empty').textContent = error.message
+    else {
+      $('empty').hidden=false
+      $('empty').textContent=error.message
+    }
   }
 }
 async function historyList(initial=false) {
@@ -133,7 +137,10 @@ async function historyList(initial=false) {
     panel.replaceChildren()
     if (!runs.length) {
       panel.textContent = '暂无批次'
-      if (initial) $('empty').textContent = '点击「新建订单」，从智能拆单或本地 PNG 开始。'
+      if (initial) {
+        $('empty').hidden=true
+        startOrder()
+      }
       return
     }
     for (const run of runs) {
@@ -259,6 +266,13 @@ function card(entry,slot) {
       <small class="${qa.mixels_warning?'fail':''}">Mixels ${qa.mixels_warning?'警告':'✓'}</small>`
     stats.querySelector('.dims').textContent = qa.logical_size.width+'×'+qa.logical_size.height
     stats.querySelector('.colors').textContent = qa.unique_colors.count+' 色'
+    const warnings=[qa.cutout_warning && '轮廓未抠净，请重抽或微修',entry.warnings?.[0]]
+    for (const text of warnings.filter(Boolean)) {
+      const flag=document.createElement('span')
+      flag.className='qa-warning'
+      flag.textContent=text
+      stats.append(flag)
+    }
     btn.title = `${slotTitle(slot)} · 候选 ${entry.index} · Mixels ${qa.mixels_warning?'警告':'无告警'} · 半透明像素 ${qa.semi_transparent_pixels}`
   } else btn.querySelector('.stats').textContent = '图像或质检文件不可用'
   btn.onclick = () => select(entry)
@@ -285,8 +299,9 @@ function summary() {
   const picked = Object.values(current.picks).filter(Boolean)
   const pass = picked.filter(entry=>entry.qa.passed).length
   $('count').textContent = total+' 张'
-  $('summary').textContent = `已选 ${picked.length} / ${needed}　·　${pass===needed?'全部通过 QA':pass+' 张通过 QA'}`
-  $('summary').classList.toggle('error',pass!==needed)
+  $('summary').textContent = total ? `已选 ${picked.length} / ${needed}　·　${pass===needed?'全部通过 QA':pass+' 张通过 QA'}` :
+    '请生成候选或上传 PNG'
+  $('summary').classList.toggle('error',pass!==picked.length)
   for (const id of ['export','commit','atlas']) {
     $(id).disabled=pass!==needed || $(id).hasAttribute('aria-busy')
   }
@@ -320,15 +335,20 @@ function renderDeck() {
       <button class="upload icon" title="导入 PNG">${icon('upload')}</button>
       <input hidden class="upload-input" type="file" accept="image/png" multiple>
       <button class="reroll">${icon('dice')}重抽 1 张</button></div>
-      <div class="cards"></div><button class="dropzone">${icon('upload')}点击或拖入 PNG<small></small></button>`
+      <div class="dropzone"><small></small>
+        <div class="empty-actions">
+          <button class="primary generate-empty">${icon('spark')}生成候选</button>
+          <button class="button upload-empty">${icon('upload')}上传 PNG</button>
+        </div>也可以拖入 PNG
+      </div><div class="cards"></div>`
     const title=section.querySelector('h3'),reroll=section.querySelector('.reroll')
     title.textContent=label
     title.title=slotTitle(slot)
     reroll.title='编辑提示词并重抽'+label
-    reroll.onclick=()=>showRoll(slot)
+    reroll.onclick=section.querySelector('.generate-empty').onclick=()=>showRoll(slot)
     const deck=section.querySelector('.cards')
     for (const entry of current.bySlot.get(id)) deck.append(card(entry,slot))
-    section.querySelector('.dropzone').hidden=Boolean(deck.childElementCount)
+    section.querySelector('.dropzone').hidden=Boolean(current.picks[id])
     section.querySelector('.dropzone small').textContent=kinds[kind]+' · '+slot.logical_size.join(' × ')
     upload(current,slot,section)
     $('deck').append(section)
@@ -345,7 +365,7 @@ async function append(run,slot,action,body) {
   run.bySlot.get(slot.id).push(entry)
   if (run!==current) return
   const section=slotSection(slot.id), item=card(entry,slot)
-  section.querySelector('.dropzone').hidden=true
+  if (entry.img) section.querySelector('.dropzone').hidden=true
   section.querySelector('.cards').append(item)
   const old=run.picks[slot.id]
   if (entry.img && (!old || (action!=='reroll' && entry.qa.passed))) select(entry)
@@ -357,7 +377,8 @@ async function append(run,slot,action,body) {
 function upload(run,slot,section) {
   const input=section.querySelector('.upload-input')
   const button=section.querySelector('.upload')
-  button.onclick=section.querySelector('.dropzone').onclick=()=>input.click()
+  const emptyButton=section.querySelector('.upload-empty')
+  button.onclick=emptyButton.onclick=()=>input.click()
   input.onchange=()=>{importFiles([...input.files]);input.value=''}
   section.ondragover=e=>{e.preventDefault();section.classList.add('dropping')}
   section.ondragleave=e=>{if (!section.contains(e.relatedTarget)) section.classList.remove('dropping')}
@@ -368,8 +389,9 @@ function upload(run,slot,section) {
   }
   async function importFiles(files) {
     if (button.disabled) return
-    button.disabled=input.disabled=true
+    button.disabled=input.disabled=emptyButton.disabled=true
     button.classList.add('loading')
+    emptyButton.classList.add('loading')
     try {
       for (const file of files) {
         if (!file.name.toLowerCase().endsWith('.png')) throw Error('请上传 PNG 文件')
@@ -384,8 +406,9 @@ function upload(run,slot,section) {
       }
     } catch (error) {message(error.message,true)}
     finally {
-      button.disabled=input.disabled=false
+      button.disabled=input.disabled=emptyButton.disabled=false
       button.classList.remove('loading')
+      emptyButton.classList.remove('loading')
     }
   }
 }
@@ -396,11 +419,13 @@ for (const event of ['dragover','drop']) document.addEventListener(event,e=>{
 function showRoll(slot) {
   rollingRun = current
   rollingSlot = slot
-  $('roll-title').textContent = '重抽 · '+slot.label
+  const empty=!current.picks[slot.id]
+  $('roll-title').textContent = (empty?'生成候选 · ':'重抽 · ')+slot.label
+  $('confirm').querySelector('span').textContent=empty?'生成 1 张':'重抽 1 张'
   $('roll-meta').textContent = [slot.id,current.meta.provider.toUpperCase(),slot.logical_size.join('×'),current.spec.palette].join('  /  ')
   $('prompt').value = current.picks[slot.id]?.prompt || slot.prompt || slot.description || slot.label
   $('roll-msg').classList.remove('error')
-  $('roll-msg').textContent = '使用当前通道生成 1 张新候选，保留现有选卡。将消耗生图额度。'
+  $('roll-msg').textContent = '使用当前通道生成 1 张新候选，将消耗生图额度。'+(empty?'':'现有选卡将保留。')
   $('roll').showModal()
 }
 $('close').onclick = $('cancel').onclick = () => $('roll').close()
@@ -410,7 +435,8 @@ function busy(value) {
   pending = value
   for (const control of $('roll-form').elements) control.disabled=value
   $('confirm').classList.toggle('loading',value)
-  $('confirm').querySelector('span').textContent = value?'正在生成…':'重抽 1 张'
+  $('confirm').querySelector('span').textContent = value?'正在生成…':
+    rollingRun.picks[rollingSlot.id]?'重抽 1 张':'生成 1 张'
 }
 $('roll-form').onsubmit = async e => {
   e.preventDefault()
@@ -470,6 +496,6 @@ for (const format of ['export','atlas']) {
     }
   }
 }
-orders(openRun,getStyles)
+const startOrder=orders(openRun,getStyles)
 library(append,()=>current,getStyles)
 historyList(true)

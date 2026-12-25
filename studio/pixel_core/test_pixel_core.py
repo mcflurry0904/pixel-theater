@@ -220,8 +220,9 @@ class QualityTests(unittest.TestCase):
 
 
 def load_tests(loader, tests, pattern):
-    from . import craft_tests
-    tests.addTests(loader.loadTestsFromModule(craft_tests))
+    from . import craft_tests, cutout_tests
+    for module in (craft_tests, cutout_tests):
+        tests.addTests(loader.loadTestsFromModule(module))
     return tests
 
 

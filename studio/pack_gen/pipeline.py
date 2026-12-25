@@ -8,7 +8,7 @@ from time import monotonic
 from uuid import uuid4
 
 import httpx
-from PIL import Image
+from PIL import Image, ImageDraw
 
 from studio.pixel_core.core import SCALE
 from . import inventory
@@ -16,7 +16,7 @@ from .media import certify, import_png, local_file, pixel_core, sha256
 from .orders import compile_order
 from .providers import PROVIDERS, ImageRequest
 from .service import PackError
-from .slots import layout_for
+from .slots import layout_for, shadow_rows
 
 STUDIO = Path(__file__).resolve().parents[1]
 REFERENCE_DIRECTIVE = "Preserve the reference character's exact identity and outfit. Change the pose. "
@@ -47,13 +47,24 @@ def new_run(runs):
     return directory
 
 
-def composite(directory, selected, layout):
+def composite(directory, selected, layout, *, shadows=True):
     bg = layout["background"]
     if bg:
         with Image.open(directory / selected[bg]["pixel_path"]) as image:
             scene = image.convert("RGBA")
     else:
         scene = Image.new("RGBA", tuple(layout["size"]))
+    if bg and shadows:
+        # Paint all contact shadows beneath every sprite. The source files and
+        # their binary alpha never contain this display-only translucent layer.
+        shade = Image.new("RGBA", scene.size)
+        draw = ImageDraw.Draw(shade)
+        for key in layout.get("grounded", ()):
+            foot = layout["positions"][key]
+            for dx, dy, width in shadow_rows(selected[key]["qa"]):
+                x, y = foot["x"] + dx, foot["y"] + dy
+                draw.line((x, y, x + width - 1, y), fill="#14122850")
+        scene.alpha_composite(shade)
     for key in layout["draw_order"]:
         if key == bg:
             continue
@@ -225,7 +236,10 @@ def produce(order, *, runs=STUDIO / "runs", provider="volc", candidates=None, se
         missing = [k for k in tasks if k not in selected]
         meta["selected"] = {k: v["pixel_path"] for k, v in selected.items()}
         if missing and not import_only:
-            raise PackError("以下槽位无合格候选，无法合成预览：" + ", ".join(missing))
+            message = "以下槽位无合格候选，无法合成预览：" + ", ".join(missing)
+            if any(e["slot"] in missing and e["qa"].get("cutout_warning") for e in meta["candidates"]):
+                message += "。前景透明区域不足或四边被占满，请检查幕布或开启主体分割后重试"
+            raise PackError(message)
         if not missing:
             composite(directory, selected, layout)
             meta["composite_path"] = "composite_preview8x.png"

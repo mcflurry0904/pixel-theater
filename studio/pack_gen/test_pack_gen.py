@@ -174,8 +174,10 @@ class PackTests(unittest.TestCase):
                 self.assertIn("Low to medium contrast", body["prompt"])
                 self.assertIn("large flat color blocks", body["prompt"])
             else:
-                for detail in ("isolated subject", "pure white", "Thick dark outline",
-                               "desk", "table", "chair", "floor", "shadow", "furniture", "clutter"):
+                self.assertNotIn("pure white background", body["prompt"])
+                for detail in ("isolated subject", "magenta #FF00FF", "untextured", "Thick dark outline",
+                               "desk", "table", "chair", "floor", "shadow", "furniture", "clutter",
+                               "stairs", "flower pots", "floating alone", "clear silhouette"):
                     self.assertIn(detail, body["prompt"])
                 if i >= 6:
                     self.assertNotIn("85%", body["prompt"])
@@ -195,9 +197,13 @@ class PackTests(unittest.TestCase):
             self.assertEqual(qa["palette"], "palette.json")
             with Image.open(directory / entry["pixel_path"]) as pixel:
                 if entry["slot"] == "background_office":
+                    self.assertFalse(qa.get("require_cutout", False))
                     self.assertEqual(pixel.size, (160, 90))
                     self.assertEqual(pixel.getchannel("A").getextrema(), (255, 255))
                 else:
+                    self.assertTrue(qa["require_cutout"])
+                    self.assertFalse(qa["cutout_warning"])
+                    self.assertGreaterEqual(qa["transparent_ratio"], .12)
                     self.assertEqual(pixel.getchannel("A").getbbox(), (0, 0, *pixel.size))
                     self.assertEqual(pixel.getchannel("A").getextrema(), (0, 255))
         with Image.open(directory / meta["composite_path"]) as preview:

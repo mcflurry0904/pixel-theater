@@ -62,6 +62,7 @@ export function stage(onChange) {
     mode=$('mode').value=canvas.dataset.mode=next
     hover=drag=null
     const scene=mode==='scene', animation=mode==='animation', tile=mode==='tile'
+    $('shadows').hidden=!scene || !data.spec.layout.grounded?.length
     $('filmstrip').hidden=!animation
     $('controls').hidden=$('reset').hidden=!scene
     $('focus-slot').hidden=scene
@@ -161,7 +162,7 @@ export function stage(onChange) {
     canvas.dataset.frame=String(frame+1)
     $('frame').value=frame+1
     $('counter').textContent=pad(frame+1)+' / '+pad(frames.length)
-    $('focus-slot').textContent=slot.label+' · '+(entry?'#'+pad(entry.index):'待导入')
+    $('focus-slot').textContent=slot.label+' · '+(entry?'#'+pad(entry.index):'待生成或上传')
     if (!entry?.img) return
     const img=entry.img, w=img.naturalWidth, h=img.naturalHeight
     if (mode==='tile') {
@@ -179,7 +180,23 @@ export function stage(onChange) {
   function drawScene() {
     const {background} = data.spec.layout
     const bg = data.picks[background]
-    if (bg?.img && !data.hidden.has(background)) ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
+    if (bg?.img && !data.hidden.has(background)) {
+      ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
+      // Backend scanlines match the CLI preview at logical resolution.
+      if ($('shadows').getAttribute('aria-pressed')==='true') {
+        ctx.fillStyle='#14122850'
+        // Fill the union once so overlapping feet never darken a pixel twice.
+        ctx.beginPath()
+        for (const id of data.spec.layout.grounded) {
+          const entry=data.picks[id]
+          if (!entry?.img || data.hidden.has(id) || !entry.shadow_rows) continue
+          const {x,y}=data.positions[id]
+          for (const [dx,dy,width] of entry.shadow_rows)
+            ctx.rect((x+dx)*scale,(y+dy)*scale,width*scale,scale)
+        }
+        ctx.fill()
+      }
+    }
     for (const id of order) {
       const s = sprite(id)
       if (s) ctx.drawImage(s.img,s.x*scale,s.y*scale,s.w*scale,s.h*scale)
@@ -292,6 +309,11 @@ export function stage(onChange) {
   new ResizeObserver(() => {
     if (data && fitting) fit()
   }).observe(port,{box:'border-box'})
+  $('shadows').onclick=()=>{
+    const button=$('shadows')
+    button.setAttribute('aria-pressed',button.getAttribute('aria-pressed')!=='true')
+    draw()
+  }
   $('grid').onclick = () => {
     grid = !grid
     $('grid').setAttribute('aria-pressed',grid)
