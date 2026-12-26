@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>像素剧场 · 试映</title>
+<style>
+  * { box-sizing:border-box }
+  :root { color-scheme:dark; --gold:#ffcb72; --line:#34374b; --mint:#79ead5 }
+  body { margin:0; color:#fff7ea; background:#12131b; font:14px system-ui,sans-serif }
+  main { width:min(1080px,94%); margin:16px auto }
+  header, form, nav { display:flex; gap:14px; align-items:center }
+  header { margin-bottom:14px }
+  h1 { margin:0; font-size:18px; letter-spacing:.08em; white-space:nowrap }
+  #spec, output, input[type=text] { font:13px ui-monospace,monospace }
+  #spec { margin-left:auto; color:var(--mint) }
+  #screen { display:grid; height:clamp(220px,calc(100svh - 208px),800px); background:#070810; overflow:auto; border:1px solid var(--line) }
+  canvas { margin:auto; image-rendering:pixelated }
+  nav { background:#1e2030; padding:12px }
+  input { min-width:0; flex:1; accent-color:var(--gold) }
+  button, input[type=text] { height:38px; border:1px solid var(--line); background:#1e2030; padding:0 12px; color:inherit }
+  button { font-weight:700; min-width:78px }
+  button:not(:disabled), input[type=range] { cursor:pointer }
+  button:hover, :focus-visible { outline:2px solid var(--mint); outline-offset:2px }
+  button:disabled { opacity:.5 }
+  #play { background:var(--gold); color:#161723 }
+  form { margin-top:14px; color:#c9cbdb }
+  #status { color:#c9cbdb; font-size:13px; overflow-wrap:anywhere; margin-top:8px }
+  @media (max-width:540px) {
+    header, form, nav { gap:8px }
+    output, #spec { font-size:11px }
+    nav { padding:8px }
+    button { min-width:60px; padding:0 6px }
+  }
+</style>
+<main>
+  <header>
+    <svg width="34" height="24" viewBox="0 0 17 12" aria-hidden="true">
+      <path fill="#ffcb72" d="M0 1h12v10H0zM12 5h2V4h1V3h2v6h-2V8h-1V7h-2z"/>
+      <path fill="#12131b" d="M4 3h2v1h2v1h2v2H8v1H6v1H4z"/>
+    </svg>
+    <h1>像素剧场</h1><span id="spec">WASM</span>
+  </header>
+  <div id="screen"><canvas aria-label="试映画面"></canvas></div>
+  <nav aria-label="播放控制">
+    <button id="play" disabled>▶ 播放</button>
+    <input id="seek" type="range" aria-label="播放进度" min="0" value="0" step="1" disabled>
+    <output for="seek">00:00.000 / 00:00.000</output>
+  </nav>
+  <form>
+    <label for="url">时间轴</label>
+    <input id="url" type="text" required spellcheck="false" value="../fixtures/timeline.json">
+    <button id="load" disabled>加载</button>
+  </form>
+  <div id="status" role="status">正在初始化放映器…</div>
+</main>
+<script type="module">
+  const el = s => document.querySelector(s)
+  const canvas = el('canvas'), screen = el('#screen'), ctx = canvas.getContext('2d')
+  const play = el('#play'), seek = el('#seek'), load = el('#load'), status = el('#status')
+  let stage, audio, buffer, source, origin, raf, resume, duration = 0
+
+  function fit() {
+    const {width:w,height:h} = canvas
+    const scale = Math.max(1, Math.floor(Math.min(screen.clientWidth / w, screen.clientHeight / h)))
+    canvas.style.width = w * scale + 'px'
+    canvas.style.height = h * scale + 'px'
+    el('#spec').textContent = w + ' × ' + h + ' · ' + scale + '× · ' + stage.sample_rate()/1000 + ' kHz'
+  }
+  const time = ms => String(Math.floor(ms / 60000)).padStart(2,'0') + ':' +
+    (ms % 60000 / 1000).toFixed(3).padStart(6,'0')
+
+  function draw(ms) {
+    const frame = stage.render_frame_at(ms)
+    ctx.putImageData(new ImageData(new Uint8ClampedArray(frame.buffer,frame.byteOffset,frame.length),
+      canvas.width, canvas.height), 0, 0)
+    seek.value = ms
+    el('output').value = time(ms) + ' / ' + time(duration)
+  }
+  function stop() {
+    cancelAnimationFrame(raf)
+    if (source) {
+      source.onended = null
+      source.stop()
+      source.disconnect()
+      source = null
+    }
+    play.textContent = '▶ 播放'
+  }
+  function fail(error) {
+    stop()
+    status.textContent = String(error)
+  }
+  function tick() {
+    try {
+      draw(Math.min(duration,Math.max(0,Math.floor((audio.currentTime-origin)*1000))))
+      raf = requestAnimationFrame(tick)
+    } catch (error) { fail(error) }
+  }
+  function start() {
+    try {
+      audio ??= new AudioContext()
+      audio.resume().catch(fail)
+      const offset = seek.valueAsNumber >= duration ? 0 : seek.valueAsNumber / 1000
+      source = audio.createBufferSource()
+      source.buffer = buffer
+      source.connect(audio.destination)
+      source.onended = () => { stop(); draw(duration) }
+      origin = audio.currentTime - offset
+      source.start(0,offset)
+      play.textContent = 'Ⅱ 暂停'
+      tick()
+    } catch (error) { fail(error) }
+  }
+  play.onclick = () => source ? stop() : start()
+  seek.oninput = () => {
+    resume ||= Boolean(source)
+    stop()
+    try { draw(seek.valueAsNumber) } catch (error) { resume = false; fail(error) }
+  }
+  seek.onchange = () => {
+    if (resume && seek.valueAsNumber < duration) start()
+    resume = false
+  }
+
+  async function get(url) {
+    const response = await fetch(url)
+    if (!response.ok) throw Error(response.status + ' ' + response.url)
+    return response
+  }
+  async function openTimeline() {
+    stop()
+    resume = false
+    load.disabled = play.disabled = seek.disabled = true
+    status.textContent = '正在加载时间轴和素材…'
+    try {
+      const json = await get(el('#url').value)
+      stage.load_timeline(await json.text())
+      const files = await Promise.all(stage.asset_paths().map(async path => {
+        const file = await get(new URL(path, json.url))
+        return [path, new Uint8Array(await file.arrayBuffer())]
+      }))
+      for (const [path,bytes] of files) stage.set_asset(path,bytes)
+      const [width,height] = stage.frame_size()
+      canvas.width = width
+      canvas.height = height
+      ctx.imageSmoothingEnabled = false
+      duration = stage.duration_ms()
+      seek.max = duration
+      fit()
+      draw(0)
+      const pcm = stage.render_audio_pcm()
+      if (duration) {
+        buffer = new AudioBuffer({numberOfChannels:2,length:pcm.length/2,sampleRate:stage.sample_rate()})
+        const l = buffer.getChannelData(0), r = buffer.getChannelData(1)
+        for (let i=0; i<l.length; ++i) { l[i]=pcm[i*2]; r[i]=pcm[i*2+1] }
+        play.disabled = seek.disabled = false
+      }
+      status.textContent = duration ? '已载入 ' + files.length + ' 个媒体文件' : '时间轴时长为零'
+    } catch (error) { fail(error) }
+    finally { load.disabled = false }
+  }
+  el('form').onsubmit = event => {
+    event.preventDefault()
+    if (!load.disabled) openTimeline()
+  }
+  try {
+    stage = await import('./pkg/stage_wasm.js')
+    await stage.default()
+    new ResizeObserver(fit).observe(screen)
+    await openTimeline()
+  } catch (error) { fail('请先构建 WASM 并通过 HTTP 打开试映页。' + error) }
+</script>
+</html>

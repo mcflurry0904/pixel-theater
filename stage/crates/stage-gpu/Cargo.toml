@@ -1,0 +1,14 @@
+[package]
+name = "stage-gpu"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+stage-core.workspace = true
+anyhow.workspace = true
+image.workspace = true
+bytemuck = { version = "1", features = ["derive"] }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wgpu = "24"
+pollster = "0.4"

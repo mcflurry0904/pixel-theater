@@ -1,0 +1,12 @@
+{
+  "pack_id": "art", "version": "0.1", "logical_canvas": [240,135],
+  "perspective": "side_view", "grid_preset": "crisp", "palette_id": "dusk",
+  "assets": {
+    "night": {"kind":"background","path":"night.png","logical_size":[240,135]},
+    "sun": {"kind":"character","path":"walk.png","logical_size":[32,36],
+      "states":{"walk":{"frames":[0,0,1,0],"frame_ms":125}}},
+    "sun_face":{"kind":"ui","path":"face0.png","logical_size":[32,32]},
+    "moon_face":{"kind":"ui","path":"face1.png","logical_size":[32,32]},
+    "star":{"kind":"icon","path":"star.png","logical_size":[11,11]}
+  }
+}

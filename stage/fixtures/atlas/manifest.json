@@ -1,0 +1,13 @@
+{
+  "pack_id":"sky","perspective":"side_view","grid_preset":"crisp","palette_id":"dusk",
+  "canvas_size":{"width":240,"height":135},"image":"walk.png","fps":5,
+  "frame_size":{"width":36,"height":36},
+  "frames":[
+    {"name":"moon","index":0,"kind":"character","group":"moon","state":"idle","frame":1,
+     "cell_x":0,"cell_y":0,"x":2,"y":0,"w":32,"h":36,
+     "logical_size":{"width":32,"height":36},"anchor":{"x":16,"y":36}},
+    {"name":"blink","index":1,"kind":"character","group":"moon","state":"idle","frame":2,
+     "cell_x":36,"cell_y":0,"x":38,"y":0,"w":32,"h":36,
+     "logical_size":{"width":32,"height":36},"anchor":{"x":16,"y":36}}
+  ]
+}

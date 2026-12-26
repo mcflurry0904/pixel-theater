@@ -1,0 +1,1196 @@
+{
+  "version": "0.1.1",
+  "asset_packs": [
+    {
+      "pack_id": "art",
+      "manifest": "art/manifest.json"
+    },
+    {
+      "pack_id": "sky",
+      "manifest": "atlas/manifest.json"
+    },
+    {
+      "pack_id": "builtin_apu",
+      "manifest": "sound/manifest.json"
+    }
+  ],
+  "assets": {
+    "art:night": {
+      "kind": "background",
+      "path": "night.png",
+      "logical_size": [
+        240,
+        135
+      ],
+      "anchor": "top_left"
+    },
+    "art:sun": {
+      "kind": "character",
+      "path": "walk.png",
+      "logical_size": [
+        32,
+        36
+      ],
+      "states": {
+        "walk": {
+          "frames": [
+            0,
+            0,
+            1,
+            0
+          ],
+          "frame_ms": 125
+        }
+      },
+      "anchor": "bottom_center"
+    },
+    "art:sun_face": {
+      "kind": "ui",
+      "path": "face0.png",
+      "logical_size": [
+        32,
+        32
+      ],
+      "anchor": "bottom_center"
+    },
+    "art:moon_face": {
+      "kind": "ui",
+      "path": "face1.png",
+      "logical_size": [
+        32,
+        32
+      ],
+      "anchor": "bottom_center"
+    },
+    "art:star": {
+      "kind": "icon",
+      "path": "star.png",
+      "logical_size": [
+        11,
+        11
+      ],
+      "anchor": "bottom_center"
+    },
+    "sky:moon": {
+      "kind": "character",
+      "path": "walk.png",
+      "logical_size": [
+        32,
+        36
+      ],
+      "crop": [
+        2,
+        0,
+        32,
+        36
+      ],
+      "anchor": [
+        16,
+        36
+      ],
+      "default_state": "idle",
+      "states": {
+        "idle": {
+          "slots": [
+            "moon",
+            "blink"
+          ],
+          "paths": [
+            "walk.png",
+            "walk.png"
+          ],
+          "fps": 5
+        }
+      }
+    },
+    "sky:blink": {
+      "kind": "character",
+      "path": "walk.png",
+      "logical_size": [
+        32,
+        36
+      ],
+      "crop": [
+        38,
+        0,
+        32,
+        36
+      ],
+      "anchor": [
+        16,
+        36
+      ],
+      "default_state": "idle",
+      "states": {
+        "idle": {
+          "slots": [
+            "moon",
+            "blink"
+          ],
+          "paths": [
+            "walk.png",
+            "walk.png"
+          ],
+          "fps": 5
+        }
+      }
+    },
+    "builtin_apu:skip": {
+      "kind": "bgm",
+      "source_type": "synth_bgm",
+      "duration_ms": 8000,
+      "loop": true,
+      "bgm": {
+        "track_id": "skip",
+        "channels": [
+          "lead",
+          "harmony",
+          "bass",
+          "noise"
+        ]
+      }
+    },
+    "builtin_apu:ping": {
+      "kind": "sfx",
+      "source_type": "synth_sfxr",
+      "duration_ms": 150,
+      "loop": false,
+      "sfxr": {
+        "waveform": "triangle",
+        "frequency_hz": 880,
+        "attack_ms": 2,
+        "decay_ms": 148
+      }
+    }
+  },
+  "stage": {
+    "grid_preset": "crisp",
+    "perspective": "side_view",
+    "logical_canvas": [
+      240,
+      135
+    ],
+    "pixel_snap": true,
+    "dialogue_box": {
+      "layout": "bottom_dock"
+    }
+  },
+  "display": {
+    "contact_shadow": true
+  },
+  "scenes": [
+    {
+      "id": "dusk",
+      "background": "art:night",
+      "transition_in": {
+        "type": "cut",
+        "duration_ms": 100
+      },
+      "transition_out": {
+        "type": "iris_wipe",
+        "duration_ms": 200
+      },
+      "beats": [
+        {
+          "id": "wish",
+          "channel": "live",
+          "duration_ms": 1300,
+          "initial": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  54,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  100,
+                  85
+                ],
+                "asset": "art:star"
+              }
+            },
+            "bgm": null,
+            "bgm_offset_ms": 0,
+            "bgm_mix": {
+              "gain": 100,
+              "mute_channels": []
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": false,
+              "dim_mode": "none",
+              "dim_level": 0
+            },
+            "camera": {
+              "zoom": 1,
+              "target": null,
+              "pan_ms": 0,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          },
+          "events": [
+            {
+              "id": "play",
+              "type": "bgm_play",
+              "asset": "builtin_apu:skip",
+              "start_ms": 0,
+              "end_ms": 0
+            },
+            {
+              "id": "carry",
+              "type": "attach",
+              "entity": "spark",
+              "host": "sun",
+              "offset": [
+                21,
+                -16
+              ],
+              "start_ms": 0,
+              "end_ms": 0
+            },
+            {
+              "id": "go",
+              "type": "move",
+              "entity": "sun",
+              "to": [
+                82,
+                112
+              ],
+              "duration_ms": 500,
+              "start_ms": 0,
+              "end_ms": 500,
+              "from": [
+                54,
+                112
+              ],
+              "resolved_facing": "right"
+            },
+            {
+              "id": "line",
+              "type": "say",
+              "entity": "sun",
+              "speaker_name": "小满",
+              "cps": 12,
+              "box_style": "highlight",
+              "text": "[gold]金[/gold][red][shake]红[/shake][/red][cyan][wave]青[/wave][/cyan][muted]灰[/muted]，[p=120]哪颗星是你的？",
+              "rich_text_spans": [
+                {
+                  "type": "text",
+                  "text": "金",
+                  "color": "gold",
+                  "effects": []
+                },
+                {
+                  "type": "text",
+                  "text": "红",
+                  "color": "red",
+                  "effects": [
+                    "shake"
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "青",
+                  "color": "cyan",
+                  "effects": [
+                    "wave"
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "灰",
+                  "color": "muted",
+                  "effects": []
+                },
+                {
+                  "type": "text",
+                  "text": "，",
+                  "color": null,
+                  "effects": []
+                },
+                {
+                  "type": "pause",
+                  "duration_ms": 120
+                },
+                {
+                  "type": "text",
+                  "text": "哪颗星是你的？",
+                  "color": null,
+                  "effects": []
+                }
+              ],
+              "start_ms": 0,
+              "end_ms": 1000
+            },
+            {
+              "id": "look",
+              "type": "emote",
+              "entity": "moon",
+              "symbol": "?",
+              "duration_ms": 500,
+              "start_ms": 500,
+              "end_ms": 1000
+            },
+            {
+              "id": "reply",
+              "type": "say",
+              "entity": "moon",
+              "interrupts": "line",
+              "speaker_name": "阿月",
+              "cps": 10,
+              "box_style": "shout",
+              "text": "等等！",
+              "rich_text_spans": [
+                {
+                  "type": "text",
+                  "text": "等等！",
+                  "color": null,
+                  "effects": []
+                }
+              ],
+              "start_ms": 1000,
+              "end_ms": 1300
+            }
+          ],
+          "final": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 1300,
+            "bgm_mix": {
+              "gain": 100,
+              "mute_channels": []
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": false,
+              "dim_mode": "none",
+              "dim_level": 0
+            },
+            "camera": {
+              "zoom": 1,
+              "target": null,
+              "pan_ms": 0,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          }
+        },
+        {
+          "id": "glint",
+          "channel": "spotlight",
+          "duration_ms": 900,
+          "initial": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 1300,
+            "bgm_mix": {
+              "gain": 100,
+              "mute_channels": []
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": true,
+              "dim_mode": "dither",
+              "dim_level": 1
+            },
+            "camera": {
+              "zoom": 2,
+              "target": "moon",
+              "pan_ms": 160,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          },
+          "events": [
+            {
+              "id": "mix",
+              "type": "bgm_mix",
+              "mute_channels": [
+                "lead",
+                "noise"
+              ],
+              "gain": 75,
+              "fade_ms": 180,
+              "start_ms": 0,
+              "end_ms": 180
+            },
+            {
+              "id": "jump",
+              "type": "jitter",
+              "entity": "moon",
+              "amplitude": 1,
+              "duration_ms": 240,
+              "start_ms": 50,
+              "end_ms": 290
+            },
+            {
+              "id": "slash",
+              "type": "cut_in",
+              "entity": "moon",
+              "crop_scale": 3,
+              "duration_ms": 600,
+              "hitstop_ms": 65,
+              "slash_angle": -14,
+              "palette_accent": "#ed4565",
+              "shout_text": "是它！",
+              "start_ms": 300,
+              "end_ms": 900
+            },
+            {
+              "id": "chime",
+              "type": "sfx",
+              "asset": "builtin_apu:ping",
+              "start_ms": 365,
+              "end_ms": 365,
+              "loop": false
+            },
+            {
+              "id": "shake",
+              "type": "camera_shake",
+              "amplitude": 2,
+              "duration_ms": 150,
+              "start_ms": 370,
+              "end_ms": 520
+            }
+          ],
+          "final": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 2200,
+            "bgm_mix": {
+              "gain": 75,
+              "mute_channels": [
+                "lead",
+                "noise"
+              ]
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": true,
+              "dim_mode": "dither",
+              "dim_level": 1
+            },
+            "camera": {
+              "zoom": 2,
+              "target": "moon",
+              "pan_ms": 160,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          }
+        },
+        {
+          "id": "chart",
+          "channel": "overlay",
+          "duration_ms": 500,
+          "initial": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 2200,
+            "bgm_mix": {
+              "gain": 75,
+              "mute_channels": [
+                "lead",
+                "noise"
+              ]
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": true,
+              "dim_mode": "dither",
+              "dim_level": 1
+            },
+            "camera": {
+              "zoom": 2,
+              "target": "moon",
+              "pan_ms": 160,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": true,
+              "layout": "center_card",
+              "tracks": [
+                {
+                  "asset": "art:star",
+                  "position": [
+                    120,
+                    60
+                  ],
+                  "at_ms": 0,
+                  "duration_ms": 500
+                },
+                {
+                  "text": "一颗流星",
+                  "position": [
+                    96,
+                    75
+                  ],
+                  "at_ms": 80,
+                  "duration_ms": 420
+                }
+              ]
+            }
+          },
+          "events": [],
+          "final": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 2700,
+            "bgm_mix": {
+              "gain": 75,
+              "mute_channels": [
+                "lead",
+                "noise"
+              ]
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": true,
+              "dim_mode": "dither",
+              "dim_level": 1
+            },
+            "camera": {
+              "zoom": 2,
+              "target": "moon",
+              "pan_ms": 160,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": true,
+              "layout": "center_card",
+              "tracks": [
+                {
+                  "asset": "art:star",
+                  "position": [
+                    120,
+                    60
+                  ],
+                  "at_ms": 0,
+                  "duration_ms": 500
+                },
+                {
+                  "text": "一颗流星",
+                  "position": [
+                    96,
+                    75
+                  ],
+                  "at_ms": 80,
+                  "duration_ms": 420
+                }
+              ]
+            }
+          }
+        },
+        {
+          "id": "return",
+          "channel": "live",
+          "duration_ms": 800,
+          "initial": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": "sun",
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  103,
+                  96
+                ],
+                "asset": "art:star",
+                "offset": [
+                  21,
+                  -16
+                ]
+              }
+            },
+            "bgm": "builtin_apu:skip",
+            "bgm_offset_ms": 2700,
+            "bgm_mix": {
+              "gain": 100,
+              "mute_channels": []
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": false,
+              "dim_mode": "none",
+              "dim_level": 0
+            },
+            "camera": {
+              "zoom": 1,
+              "target": null,
+              "pan_ms": 0,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          },
+          "events": [
+            {
+              "id": "release",
+              "type": "detach",
+              "entity": "spark",
+              "start_ms": 0,
+              "end_ms": 0
+            },
+            {
+              "id": "rise",
+              "type": "move",
+              "entity": "spark",
+              "to": [
+                184,
+                12
+              ],
+              "duration_ms": 500,
+              "start_ms": 0,
+              "end_ms": 500,
+              "from": [
+                103,
+                96
+              ],
+              "resolved_facing": "right"
+            },
+            {
+              "id": "ask",
+              "type": "say",
+              "entity": "sun",
+              "text": "许愿了吗？",
+              "cps": 8,
+              "speaker_name": "小满",
+              "box_style": "normal",
+              "rich_text_spans": [
+                {
+                  "type": "text",
+                  "text": "许愿了吗？",
+                  "color": null,
+                  "effects": []
+                }
+              ],
+              "start_ms": 0,
+              "end_ms": 625
+            },
+            {
+              "id": "stop",
+              "type": "bgm_stop",
+              "hard_cut": true,
+              "start_ms": 650,
+              "end_ms": 650
+            },
+            {
+              "id": "freeze",
+              "type": "hitstop",
+              "duration_ms": 150,
+              "start_ms": 650,
+              "end_ms": 800
+            }
+          ],
+          "final": {
+            "entities": {
+              "sun": {
+                "state": "walk",
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "sun",
+                "position": [
+                  82,
+                  112
+                ],
+                "asset": "art:sun",
+                "portrait": "art:sun_face",
+                "voice_blip": {
+                  "waveform": "pulse25",
+                  "base_hz": 360,
+                  "attack_ms": 3,
+                  "decay_ms": 35,
+                  "interval_ms": 32,
+                  "jitter_cents": 18,
+                  "emotion_mod": true
+                }
+              },
+              "moon": {
+                "state": "idle",
+                "facing": "left",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "character",
+                "id": "moon",
+                "position": [
+                  159,
+                  113
+                ],
+                "asset": "sky:moon",
+                "portrait": "art:moon_face",
+                "voice_blip": {
+                  "waveform": "triangle",
+                  "base_midi": 60,
+                  "attack_ms": 4,
+                  "decay_ms": 42,
+                  "emotion_mod": true
+                }
+              },
+              "spark": {
+                "state": null,
+                "facing": "right",
+                "filter": "none",
+                "attached_to": null,
+                "kind": "icon",
+                "id": "spark",
+                "position": [
+                  184,
+                  12
+                ],
+                "asset": "art:star"
+              }
+            },
+            "bgm": null,
+            "bgm_offset_ms": 0,
+            "bgm_mix": {
+              "gain": 100,
+              "mute_channels": []
+            },
+            "looping_sfx": {},
+            "world": {
+              "paused": false,
+              "dim_mode": "none",
+              "dim_level": 0
+            },
+            "camera": {
+              "zoom": 1,
+              "target": null,
+              "pan_ms": 0,
+              "clamp_to_bounds": true
+            },
+            "overlay": {
+              "active": false,
+              "layout": "center_card",
+              "tracks": []
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
