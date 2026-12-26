@@ -1,7 +1,7 @@
 import {icon} from './icons.js'
 import {stage,positionsFor} from './stage.js'
 
-import {$, pad, kinds, request, slotEndpoint, download} from './ui.js'
+import {$, kinds, paletteName, qualityTip, slotName, request, slotEndpoint, download} from './ui.js'
 import {editor, resizeDialog} from './editor.js'
 import {orders} from './orders.js'
 import {library} from './library.js'
@@ -14,7 +14,22 @@ async function getStyles() {
 }
 const api=(path,body)=>request('/runs'+path,body)
 
-const slotTitle = slot => `${slot.label} · ${slot.id}`
+function workTitle(prompt) {
+  if (!prompt || /^([a-z0-9]+_)+[a-z0-9]+$/i.test(prompt)) return '未命名作品'
+  if (prompt==='手工素材订单') return '手绘作品'
+  return prompt.replace(/ · tile$/, ' · 平铺').replace(/ · animation$/, ' · 动画')
+}
+
+function createdAt(value) {
+  if (!value) return ''
+  const date=new Date(value)
+  if (!Number.isFinite(date.getTime())) return ''
+  const minutes=Math.floor((Date.now()-date)/60000)
+  if (minutes>=0 && minutes<60) return minutes ? minutes+' 分钟前' : '刚刚'
+  if (minutes>=60 && minutes<1440) return Math.floor(minutes/60)+' 小时前'
+  return date.toLocaleString('zh-CN',{dateStyle:'medium',timeStyle:'short'})
+}
+
 const slotSection = id => $('slot-'+id)
 let current, timer, requestId = 0, pending = false, rollingSlot, rollingRun
 const screen = stage(refresh => {
@@ -92,8 +107,11 @@ function initState(spec,meta) {
 async function openRun(id) {
   const loadId = ++requestId
   closePopovers()
+  const main=document.querySelector('main')
+  main.setAttribute('aria-busy','true')
   try {
     const {spec,meta} = await (await api('/'+id)).json()
+    for (const slot of spec.slots) slot.label=slotName(slot)
     // Avoid flooding the local server when a long sequence has many takes.
     for (let i=0;i<meta.candidates.length && loadId===requestId;i+=16)
       await Promise.all(meta.candidates.slice(i,i+16).map(prepare))
@@ -101,11 +119,12 @@ async function openRun(id) {
     current = initState(spec,meta)
     if ($('order').classList.contains('inline')) $('order').close()
     $('empty').hidden = true
-    document.querySelector('main').hidden = false
-    $('concept').textContent = $('concept').title = spec.prompt
+    main.hidden = false
+    main.classList.toggle('solo',spec.slots.length===1)
+    $('concept').textContent = $('concept').title = workTitle(spec.prompt)
 
     $('view').textContent = spec.perspective==='side_view' ? '侧视图' : '俯视图'
-    $('palette-name').textContent = spec.palette_id || spec.palette
+    $('palette-name').textContent = paletteName(spec.palette_id || spec.palette)
     const colors = spec.palette_colors
     $('swatch-list').replaceChildren()
     $('strip').replaceChildren()
@@ -121,16 +140,21 @@ async function openRun(id) {
       }
     })
     renderDeck()
+    document.querySelector('.pool').scrollTop=0
     renderLayers()
     screen.load(current)
     history.replaceState(null,'','#'+id)
+    window.scrollTo(0,0)
     save()
   } catch(error) {
+    if (loadId!==requestId) return
     if (current) message(error.message,true)
     else {
       $('empty').hidden=false
       $('empty').textContent=error.message
     }
+  } finally {
+    if (loadId===requestId) main.removeAttribute('aria-busy')
   }
 }
 async function historyList(initial=false) {
@@ -140,7 +164,7 @@ async function historyList(initial=false) {
     const runs = await (await api('')).json()
     panel.replaceChildren()
     if (!runs.length) {
-      panel.textContent = '暂无批次'
+      panel.textContent = '还没有作品，试试新建创作吧。'
       if (initial) {
         $('empty').hidden=true
         startOrder()
@@ -150,8 +174,9 @@ async function historyList(initial=false) {
     for (const run of runs) {
       const btn = document.createElement('button')
       btn.innerHTML = '<strong></strong><small></small>'
-      btn.querySelector('strong').textContent = run.prompt
-      btn.querySelector('small').textContent = `${run.run_id} · ${run.provider} · ${run.count} 张`
+      btn.querySelector('strong').textContent = workTitle(run.prompt)
+      btn.querySelector('small').textContent = [createdAt(run.started_at),run.count+' 张',
+        {running:'绘制中',failed:'未完成',draft:'草稿'}[run.status]].filter(Boolean).join(' · ')
       btn.setAttribute('aria-current',current?.meta.run_id===run.run_id)
       btn.onclick = () => openRun(run.run_id)
       panel.append(btn)
@@ -178,7 +203,7 @@ function thumbnail(entry, target, small=false) {
   const img = entry.img.cloneNode()
   img.alt = ''
   const {naturalWidth:w,naturalHeight:h} = entry.img
-  if (current.slotMap.get(entry.slot)?.kind==='background') {
+  if (w>140 || h>128) {
     img.className='bg'
   } else {
     // Fit whole logical pixels in the preview, including tiny props.
@@ -203,15 +228,15 @@ function renderLayers() {
     row.className = 'row layer'+(id===current.active?' active':'')+(hidden?' off':'')
     row.innerHTML = `<button class="choose" aria-pressed="${id===current.active}">
         <span class="layer-thumb"></span><span><span class="name"></span>
-        <small>${entry ? '候选 '+pad(entry.index) : '未选择'}</small></span></button>
+        <small>${entry ? kinds[slot.kind]+' · 第 '+entry.index+' 张' : '还没有画稿'}</small></span></button>
       <span class="row layer-tools">
         <button class="next">${icon('swap')}</button>
         <button class="eye">${icon(hidden?'hidden':'eye')}</button>
       </span>`
     row.querySelector('.name').textContent = label
-    row.querySelector('.choose').title = slotTitle(slot)
+    row.querySelector('.choose').title = slot.label
     row.querySelector('.eye').title = `${hidden?'显示':'隐藏'}${label}（仅预览）`
-    row.querySelector('.next').title = `切换${label}的下一张候选`
+    row.querySelector('.next').title = `切换${label}的下一张画稿`
     thumbnail(entry,row.querySelector('.layer-thumb'),true)
     row.querySelector('.choose').onclick = () => {
       current.active=id
@@ -228,7 +253,7 @@ function renderLayers() {
         $('mode').onchange()
       } else screen.draw()
     }
-    row.querySelector('.next').disabled = choices.length < 2
+    row.querySelector('.next').hidden = choices.length < 2
     row.querySelector('.next').onclick = () => {
       const next = choices[(choices.indexOf(entry)+1)%choices.length]
       select(next)
@@ -259,39 +284,36 @@ function card(entry,slot) {
   btn.dataset.index = entry.index
   btn.disabled = !entry.img
   btn.setAttribute('aria-pressed',current.picks[entry.slot]===entry)
-  btn.innerHTML = `<span class="art">
-    <span class="badge">#${pad(entry.index)}</span><span class="picked">${icon('check')}</span></span>
-    <span class="stats row"></span>`
+  const source={library:'来自资产库',imported:'导入',edited:'微修',resized:'改尺寸'}[entry.source_type]
+  btn.innerHTML = '<span class="art"></span><span class="stats row">'+
+    '<span class="tag"></span><span class="dimensions"></span><span class="picked">'+icon('check')+'</span></span>'
+  const stats=btn.querySelector('.stats')
+  stats.querySelector('.tag').textContent='第 '+entry.index+' 张'+(source?' · '+source:'')
+  const tip=qualityTip(entry.img?qa:null)
   if (entry.img) {
     thumbnail(entry,btn.querySelector('.art'))
-    const stats = btn.querySelector('.stats')
-    stats.innerHTML = `<strong class="${qa.passed?'':'fail'}">${qa.passed?'PASS':'FAIL'}</strong>
-      <span class="dims"></span><span class="colors"></span>
-      <small class="${qa.mixels_warning?'fail':''}">Mixels ${qa.mixels_warning?'警告':'✓'}</small>`
-    stats.querySelector('.dims').textContent = qa.logical_size.width+'×'+qa.logical_size.height
-    stats.querySelector('.colors').textContent = qa.unique_colors.count+' 色'
-    const warnings=[qa.cutout_warning && '轮廓未抠净，请重抽或微修',entry.warnings?.[0]]
-    for (const text of warnings.filter(Boolean)) {
-      const flag=document.createElement('span')
-      flag.className='qa-warning'
-      flag.textContent=text
-      stats.append(flag)
-    }
-    btn.title = `${slotTitle(slot)} · 候选 ${entry.index} · Mixels ${qa.mixels_warning?'警告':'无告警'} · 半透明像素 ${qa.semi_transparent_pixels}`
-  } else btn.querySelector('.stats').textContent = '图像或质检文件不可用'
+    const {width,height}=qa.logical_size
+    stats.querySelector('.dimensions').textContent=width+'×'+height+
+      (qa.unique_colors?' · '+qa.unique_colors.count+' 色':'')
+  }
+  if (tip || entry.warnings?.length) {
+    const flag=document.createElement('span')
+    flag.className='qa-warning'
+    flag.textContent=tip || '已改用颜色抠图，请检查轮廓'
+    stats.append(flag)
+  }
+  btn.title=slot.label+' · 第 '+entry.index+' 张'
   btn.onclick = () => select(entry)
   const wrap=document.createElement('div')
   wrap.className='card-wrap'
   wrap.append(btn)
-  const source={library:'库',imported:'导入',edited:'微修',resized:'改尺寸'}[entry.source_type]
-  if (source) btn.querySelector('.badge').append(' · '+source)
   const tools=document.createElement('div')
   tools.className='card-tools'
   function action(name,symbol,label,open) {
     const button=document.createElement('button')
     button.className=name
     button.dataset.index=entry.index
-    button.title=label+' · '+slot.label+' #'+entry.index
+    button.title=btn.title+' · '+label
     button.innerHTML=icon(symbol)+label
     button.onclick=()=>open(current,slot,entry)
     tools.append(button)
@@ -308,11 +330,13 @@ function summary() {
   const picked = Object.values(current.picks).filter(Boolean)
   const pass = picked.filter(entry=>entry.qa.passed).length
   $('count').textContent = total+' 张'
-  $('summary').textContent = total ? `已选 ${picked.length} / ${needed}　·　${pass===needed?'全部通过 QA':pass+' 张通过 QA'}` :
-    '请生成候选或上传 PNG'
+  const check=picked.length-pass
+  $('summary').textContent = check ? check+' 张需要调整' :
+    pass===needed ? '' : total ? '还差 '+(needed-pass)+' 项' : '先画一张，或上传图片'
   $('summary').classList.toggle('error',pass!==picked.length)
   for (const id of ['export','commit','atlas']) {
     $(id).disabled=pass!==needed || $(id).hasAttribute('aria-busy')
+    $(id).title=pass!==needed?'请先为每项素材选好一张可用的画稿':$(id).querySelector('span').firstChild.textContent
   }
 }
 
@@ -320,7 +344,7 @@ function filter() {
   const query=$('filter').value.trim().toLowerCase()
   let shown=0
   for (const slot of current.spec.slots) {
-    const hidden=!slotTitle(slot).toLowerCase().includes(query)
+    const hidden=!(slot.label+kinds[slot.kind]).toLowerCase().includes(query)
     slotSection(slot.id).hidden=hidden
     if (!hidden) shown++
   }
@@ -343,17 +367,17 @@ function renderDeck() {
     section.innerHTML=`<div class="row slot-head">${icon(symbol)}<h3></h3>
       <button class="upload icon" title="导入 PNG">${icon('upload')}</button>
       <input hidden class="upload-input" type="file" accept="image/png" multiple>
-      <button class="reroll">${icon('dice')}重抽 1 张</button></div>
+      <button class="reroll">${icon('spark')}再画一张</button></div>
       <div class="dropzone"><small></small>
         <div class="empty-actions">
-          <button class="primary generate-empty">${icon('spark')}生成候选</button>
+          <button class="primary generate-empty">${icon('spark')}画一张</button>
           <button class="button upload-empty">${icon('upload')}上传 PNG</button>
         </div>也可以拖入 PNG
       </div><div class="cards"></div>`
     const title=section.querySelector('h3'),reroll=section.querySelector('.reroll')
     title.textContent=label
-    title.title=slotTitle(slot)
-    reroll.title='编辑提示词并重抽'+label
+    title.title=label
+    reroll.title='再画一张'+label
     reroll.onclick=section.querySelector('.generate-empty').onclick=()=>showRoll(slot)
     const deck=section.querySelector('.cards')
     for (const entry of current.bySlot.get(id)) deck.append(card(entry,slot))
@@ -379,10 +403,13 @@ async function append(run,slot,action,body) {
   const old=run.picks[slot.id]
   if (entry.img && (!old || (action!=='reroll' && entry.qa.passed))) select(entry)
   else {summary();renderLayers()}
-  const kept=old && current.picks[slot.id]===old?'，原选卡已保留':''
+  const kept=old && current.picks[slot.id]===old?'，已保留原来的选择':''
   const {width,height}=entry.qa.logical_size
-  const dimensions=action==='resize'?' · '+width+'×'+height:''
-  message(`${slot.label}已追加候选 #${pad(entry.index)}${dimensions} · ${entry.qa.passed?'PASS':'FAIL'}${kept}`,!entry.qa.passed)
+  const tip=qualityTip(entry.img?entry.qa:null)
+  if (action==='reroll' || tip) requestAnimationFrame(()=>{
+    if (run===current) item.scrollIntoView({block:'nearest'})
+  })
+  message(slot.label+(tip?' · '+tip:action==='resize'?'已调整到 '+width+'×'+height:'已添加第 '+entry.index+' 张')+kept,Boolean(tip))
   return entry
 }
 
@@ -407,11 +434,11 @@ function upload(run,slot,section) {
     try {
       for (const file of files) {
         if (!file.name.toLowerCase().endsWith('.png')) throw Error('请上传 PNG 文件')
-        if (file.size>24*1024*1024) throw Error('PNG 文件超过 24 MiB')
+        if (file.size>24*1024*1024) throw Error('图片太大，请上传不超过 24 MB 的 PNG')
         const png=await new Promise((resolve,reject)=>{
           const reader=new FileReader()
           reader.onload=()=>resolve(reader.result.split(',')[1])
-          reader.onerror=()=>reject(Error('无法读取图片'))
+          reader.onerror=()=>reject(Error('图片打不开，请换一张 PNG'))
           reader.readAsDataURL(file)
         })
         await append(run,slot,'import',{png})
@@ -431,36 +458,57 @@ for (const event of ['dragover','drop']) document.addEventListener(event,e=>{
 function showRoll(slot) {
   rollingRun = current
   rollingSlot = slot
-  const empty=!current.picks[slot.id]
-  $('roll-title').textContent = (empty?'生成候选 · ':'重抽 · ')+slot.label
-  $('confirm').querySelector('span').textContent=empty?'生成 1 张':'重抽 1 张'
-  $('roll-meta').textContent = [slot.id,current.meta.provider.toUpperCase(),slot.logical_size.join('×'),current.spec.palette].join('  /  ')
-  $('prompt').value = current.picks[slot.id]?.prompt || slot.prompt || slot.description || slot.label
+  const entry=current.picks[slot.id]
+  const empty=!entry
+  $('roll-title').textContent = empty?'画一张':'再画一张'
+  $('roll-name').textContent=slot.label
+  $('roll-art').replaceChildren()
+  $('roll-art').hidden=empty
+  if (entry) thumbnail(entry,$('roll-art'))
+  $('confirm').querySelector('span').textContent=empty?'画一张':'再画一张'
+  $('roll-meta').textContent = [kinds[slot.kind],paletteName(current.spec.palette_id),slot.logical_size.join('×')].join(' · ')
+  $('roll-advanced').open=false
+  $('roll-note').value=''
+  $('roll-note').placeholder = ({
+    background:'比如，让天空变成粉色的晚霞…',
+    character:'比如，换成红色帽子，动作更夸张一点…',
+    tile:'比如，在石缝里加一些青苔…'
+  })[slot.kind] || '比如，颜色暖一点，轮廓更圆润…'
+  $('prompt').value = entry?.prompt || slot.prompt || slot.description || slot.label
   $('roll-msg').classList.remove('error')
-  $('roll-msg').textContent = '使用当前通道生成 1 张新候选，将消耗生图额度。'+(empty?'':'现有选卡将保留。')
+  $('roll-msg').textContent = '将使用 1 张绘画额度。'+(empty?'':'保留原图和当前选择。')
   $('roll').showModal()
+  $('roll-form').scrollTop=0
 }
 $('close').onclick = $('cancel').onclick = () => $('roll').close()
 $('roll').oncancel = e => { if (pending) e.preventDefault() }
-$('restore').onclick = () => $('prompt').value=rollingSlot.prompt
+$('restore').onclick = () => $('prompt').value=rollingSlot.prompt || rollingSlot.description || rollingSlot.label
 function busy(value) {
   pending = value
-  for (const control of $('roll-form').elements) control.disabled=value
+  for (const control of $('roll').querySelectorAll('button,textarea')) control.disabled=value
   $('confirm').classList.toggle('loading',value)
-  $('confirm').querySelector('span').textContent = value?'正在生成…':
-    rollingRun.picks[rollingSlot.id]?'重抽 1 张':'生成 1 张'
+  $('confirm').querySelector('span').textContent = value?'正在绘制…':
+    rollingRun.picks[rollingSlot.id]?'再画一张':'画一张'
 }
 $('roll-form').onsubmit = async e => {
   e.preventDefault()
   if (pending) return
+  const base=$('prompt').value.trim(), note=$('roll-note').value.trim()
+  const prompt=note?base+'\n\n'+note:base
+  if (!base || [...prompt].length>8192) {
+    $('roll-msg').classList.add('error')
+    $('roll-msg').textContent=base?'描述太长，请精简后再试。':'请填写底层提示词，或点击「恢复原词」。'
+    $('roll-advanced').open=true
+    return
+  }
   busy(true)
   $('roll-msg').classList.remove('error')
-  $('roll-msg').textContent = '正在生图并执行像素质检，请勿关闭页面…'
+  $('roll-msg').textContent = '正在绘制，请稍等片刻…'
   try {
     const run = rollingRun, slot = rollingSlot
     const {masters,idle}=run.spec.layout
     const master=masters?.[slot.id] || idle
-    await append(run,slot,'reroll',{prompt:$('prompt').value,idle_index:run.picks[master]?.index})
+    await append(run,slot,'reroll',{prompt,idle_index:run.picks[master]?.index})
     $('roll').close()
   } catch(error) {
     $('roll-msg').classList.add('error')
@@ -472,16 +520,33 @@ $('commit').onclick = async () => {
   const run = current, button = $('commit')
   button.disabled = true
   button.setAttribute('aria-busy','true')
-  button.querySelector('span').textContent = '正在入库…'
+  button.querySelector('span').textContent = '正在保存…'
   try {
     const response = await api('/'+run.meta.run_id+'/commit',{selected:selections(),positions:run.positions})
     const result = await response.json()
-    message(result.created?'新入库成功（上传 '+result.uploaded+' 张）':'库中已存在相同定稿，已去重跳过')
+    message(result.created?'已存入资产库，新增 '+result.uploaded+' 张':'这组素材已在库中，无需重复保存')
   } catch(error) {message(error.message,true)}
   finally {
     button.removeAttribute('aria-busy')
-    button.querySelector('span').textContent = '入库到资产库'
+    button.querySelector('span').textContent = '存入资产库'
     summary()
+  }
+}
+
+function fileName(suffix) {
+  const title=$('concept').textContent.replace(/[^\p{L}\p{N} -]/gu,'').slice(0,26).trim()
+  return (title || '我的作品')+' · '+suffix
+}
+
+$('save-stage').onclick=async()=>{
+  const name=fileName('舞台.png')
+  try {
+    const png=await screen.snapshot()
+    if (!png) throw Error()
+    download(png,name)
+    message('舞台已保存为 PNG 图片')
+  } catch {
+    message('图片没能保存，请缩小舞台显示倍数后重试。',true)
   }
 }
 
@@ -490,16 +555,14 @@ for (const format of ['export','atlas']) {
   const button=$(format)
   button.onclick=async()=>{
     closePopovers()
-    const run=current
+    const run=current, name=fileName(format==='atlas'?'游戏精灵图.zip':'素材包.zip')
     button.disabled=true
     button.setAttribute('aria-busy','true')
     button.classList.add('loading')
     try {
       const response=await api('/'+run.meta.run_id+'/'+format,{selected:selections(),positions:run.positions})
-      const name=response.headers.get('Content-Disposition')?.match(/filename="([^"]+)"/)?.[1]
-      download(await response.blob(),name||format+'.zip')
-      message(format==='atlas'?'已导出精灵表与 Atlas JSON':
-        `已导出 ${run.spec.slots.length} 张定稿图、调色板与 manifest.json`)
+      download(await response.blob(),name)
+      message(format==='atlas'?'游戏精灵图已导出':'素材包已下载，含 '+run.spec.slots.length+' 张图片和配色')
     } catch(error) {message(error.message,true)}
     finally {
       button.removeAttribute('aria-busy')
@@ -508,6 +571,6 @@ for (const format of ['export','atlas']) {
     }
   }
 }
-const startOrder=orders(openRun,getStyles)
-library(append,()=>current,getStyles)
+const libraryReady=library(append,()=>current,getStyles)
+const startOrder=orders(openRun,getStyles,libraryReady)
 historyList(true)

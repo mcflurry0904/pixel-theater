@@ -1,4 +1,4 @@
-# 真像素工作台
+# 像素画室
 
 从仓库根目录执行以下命令。使用 Python 3.12，无需前端构建。
 
@@ -11,17 +11,23 @@ python3 -m studio.gacha_web --host 127.0.0.1 --port 8765
 
 ## 一次完整操作
 
-1. 「新建订单」可输入一句话智能拆单，或在「订单 JSON」粘贴 [样例](../pack_gen/examples/order.json)。支持增删槽位、调整尺寸、分组、状态、帧数与 Style Pack。「手动导入」可以开空单，无需密钥。「在线生成」按所选通道扣费。「优先复用」只补未命中的槽位，「只查资产库」禁止生图。智能拆单会单独消耗文本模型额度。
-2. 「开炉」后按槽显示进度及 QA 通过数。最多同时处理 2 单，含等待共 8 单。Web 单批上限为展开后 1024 槽。每单默认最多生成 40 张、查库 128 次，服务进程可设 `STUDIO_MAX_IMAGES` 与 `STUDIO_MAX_LOOKUPS`。设生图上限为 0 可禁用在线生成和重抽。更大的本地订单可用 [CLI](../pack_gen/README.md) 分批或直接运行。
-3. 「历史批次」保留旧编号、语义名和原有站位。单击卡片或图层换卡。图层可拖动、切换显隐、方向键逐像素移动或填写底部锚点坐标。选卡和位置按批次保存在浏览器本地。适应、4×、6×、8× 均为整数缩放。
-4. 选择同组多状态角色、VFX 或遮罩可播放、逐帧检查及调节 1–60 FPS。瓦片按原像素重复 3×3，显示水平及垂直接缝检查结果。接缝告警独立于基础 QA。
-5. 逐槽上传或拖入 PNG 追加候选。单文件最多 24 MiB、16,777,216 像素。「微修」锁定当前色板，B 画笔、E 橡皮、I 吸管、Ctrl/Cmd+Z 撤销，Ctrl/Cmd+Shift+Z 重做。保存执行原尺寸、透明度、色板和 Mixels 复检，并记录父候选序号和 SHA-256。失败会回滚，原候选始终保留。
-6. 「重抽 1 张」可修改当前槽位提示词，确认后使用原通道一次。新订单的角色按组锁定首张合格主图，历史批次沿用当前待机选卡。失败保留原文件和选卡。
-7. 每槽选一张 PASS。导出包含所有槽位，预览时隐藏的图层也会保留。标准 ZIP 含 `assets/<id>.pixel.png`、`palette.json` 与 `manifest.json`。菜单另有 `spritesheet.png`、`atlas.json` 和色板的图集 ZIP。`position` 表示画布上的底部锚点，减去图内 `anchor` 后按最接近的偶数处理半像素平局。导出先对图和预览做磁盘复检，再写入 `export/`，相同内容复用同一文件。
+1. 点「新建创作」，写一句话，选配色和清晰度，点「预览素材」。预览会使用文字额度。在清单上直接改素材名称、描述和类型，展开单项可以调尺寸、动作和帧数。绘图服务、每种素材的张数、上限和描边等放在「更多设置」。
+2. 看好预计张数再点「确认生成」，画好后会自动打开作品。没有密钥时，选「手动导入」，直接点「添加素材」和「开始导入」，跳过在线预览。需要使用已有的 JSON 文件时，可用 [命令行](../pack_gen/README.md) 生成后在「我的作品」里打开。
+3. 在「挑选画稿」中点选图片。「合成」模式可以隐藏、拖动画面元素，用方向键逐像素微调，或直接填写摆放位置。选择与位置保存在当前浏览器。适应、4×、6×、8× 均按整数倍显示。
+4. 选择同组多状态角色、特效或遮罩时，可用「动画」播放、逐帧检查和调节速度（每秒 1 至 60 帧）。瓦片可用「平铺」查看 3×3 的接缝。
+5. 上传或拖入 PNG 可以增加画稿（单张不超过 24 MiB、16,777,216 像素）。「改尺寸」从本地原图重新处理，不消耗绘画额度。「微修」只能使用当前配色，支持 B 画笔、E 橡皮、I 吸管、Ctrl/Cmd+Z 撤销、Ctrl/Cmd+Shift+Z 重做。两种操作都会另存新图，保留原图。
+6. 「再画一张」可以直接确认，或用中文补充想改的地方。展开「查看/编辑底层提示词」可以修改完整提示词。每次使用原绘图服务生成一张，保留当前选择。多动作角色会沿用同组首张合格主图，早期作品沿用当前待机图。
+7. 「保存当前舞台 PNG」只保存此刻可见的画面，包括阴影和当前动画帧，不包含网格或拖拽标记。「下载素材包」和旁边菜单里的「导出游戏精灵图」则包含所有素材，含预览时隐藏的图层。如果出现提示，先微修或换一张可用的画稿。
+
+## 运行限制与导出格式
+
+最多同时处理 2 个任务，含等待共 8 个。单次展开后最多 1024 项，默认最多生成 40 张、查库 128 次。可设 `STUDIO_MAX_IMAGES` 与 `STUDIO_MAX_LOOKUPS`，生成上限为 0 可禁用在线生成和再画。
+
+标准 ZIP 含 `assets/<id>.pixel.png`、`palette.json` 与 `manifest.json`。游戏精灵图 ZIP 含 `spritesheet.png`、`atlas.json` 和色板。`position` 表示画布上的底部锚点，减去图内 `anchor` 后按最接近的偶数处理半像素平局。两个 ZIP 均会在磁盘复检后写入 `export/`，相同内容复用同一文件。
 
 ## 可选资产库
 
-按 [资产库文档](../asset_lib/README.md) 安装并初始化。未配置时隐藏相关入口，手动导入、微修、抽卡和导出可继续使用。资产库抽屉可以按色板指纹、视角、网格、类型检索，预览并下载 PNG 或拉入匹配的目标槽。入库提交当前选卡的标准 ZIP，失败不影响本地导出，重复入库明确提示已去重。
+按 [资产库文档](../asset_lib/README.md) 安装并初始化。未配置时隐藏相关入口，手动导入、微修、选图和导出可继续使用。配置后可选择「优先用已有素材」或「只用资产库」。在资产库中搜索、预览、下载 PNG，或点「用这张」添加到作品。「存入资产库」提交当前选好的素材包，重复保存会去重，失败不影响本地导出。
 
 ## HTTP 接口
 
@@ -32,7 +38,7 @@ python3 -m studio.gacha_web --host 127.0.0.1 --port 8765
 | `GET /api/styles`、`GET /api/runs`、`GET /api/runs/{run}` | 预设与预算、批次列表、选卡数据 |
 | `POST /api/orders/plan` | 发送 `prompt`、`style_pack`、`candidates` 获取订单 |
 | `POST /api/orders`、`GET /api/jobs/{job_id}` | 提交 `order`，可附加 `provider`、`candidates`、`budget`、`import_only`、`reuse_library`、`reuse_only`、`reuse_threshold`。返回任务 ID 后轮询进度 |
-| `POST /api/runs/{run}/slots/{slot}/{action}` | `import` 传 Base64 `png`，`edit` 加原候选 `index`，`reuse` 传 `asset_id`，`reroll` 可传 `prompt` |
+| `POST /api/runs/{run}/slots/{slot}/{action}` | `import` 传 Base64 `png`，`edit` 加原候选 `index`，`resize` 传 `index`、`width`、`height`，`reuse` 传 `asset_id`，`reroll` 可传 `prompt` |
 | `POST /api/runs/{run}/{action}` | `export`、`atlas` 和 `commit` 共用 `selected`（槽位 ID 到候选序号）及可选 `positions` |
 | `GET /api/library/status`、`GET /api/library/search` | 查询配置或按 `query`、`palette`、`perspective`、`grid_preset`、可选 `kind` 与 `top_k` 搜索 |
 | `GET /api/library/assets/{asset_id}` | 校验 SHA-256 后返回 PNG，附加 `?download=true` 下载 |
@@ -40,3 +46,5 @@ python3 -m studio.gacha_web --host 127.0.0.1 --port 8765
 ```sh
 python3 -m unittest -v studio.gacha_web.test_gacha_web
 ```
+
+可选浏览器检查需要 Python Playwright 和 Chromium。运行 `python3 -m studio.gacha_web.check_workshop` 会在临时目录启动画室，模拟上游模型，验证桌面和手机页面，无需密钥。

@@ -316,23 +316,62 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r.status_code, 502)
             self.assertNotIn("private key", r.text)
 
+    async def test_studio_vocabulary_and_downloads(self):
+        html = (await self.http.get("/")).text
+        self.assertIn('id="library-open" class="button" hidden', html)
+        self.assertIn('id="commit" class="button" hidden', html)
+        for label in ("新建创作", "我的作品", "画面元素", "再画一张",
+                      "下载素材包", "导出游戏精灵图", "保存当前舞台 PNG"):
+            self.assertIn(label, html)
+        for old in ("订单", "槽位", "批次", "JSON", "PASS", "FAIL", "Mixels"):
+            self.assertNotIn(old, html)
+        orders = (await self.http.get("/static/orders.js")).text
+        for element in ("json-tab", "order-json", "apply-json", "save-json"):
+            self.assertNotIn(element, html + orders)
+        self.assertIn("choice-colors", orders)
+        self.assertIn("choice-grid", orders)
+        self.assertEqual((await self.http.get("/static/dusk.svg")).status_code, 200)
+
+    async def test_variation_prompt_is_optional_and_advanced_text_collapsed(self):
+        html = (await self.http.get("/")).text
+        roll = html.split('<dialog id="roll"', 1)[1].split("</dialog>", 1)[0]
+        preview, more = roll.split('<details id="roll-advanced">', 1)
+        self.assertIn('id="roll-note"', preview)
+        self.assertNotIn("required", preview)
+        self.assertIn("查看/编辑底层提示词", more)
+        self.assertIn('id="prompt"', more.split("</details>", 1)[0])
+        self.assertNotIn('id="prompt"', preview)
+        # A client can still omit the prompt or send an exact replacement.
+        os.environ["VOLCENGINE_API_KEY"] = "offline-only"
+        await self.job(import_only=True)
+        spec = (await self.http.get(self.url)).json()["spec"]
+        original = spec["slots"][0]["prompt"]
+        for payload in ({}, {"prompt": original + "\n\n换成红色"}):
+            result = await self.http.post(self.endpoint + "/reroll", json=payload)
+            self.assertEqual(result.status_code, 200, result.text)
+            self.assertEqual(result.json()["prompt"], payload.get("prompt", original))
+
     async def test_first_visit_online_order_and_progressive_controls(self):
         self.assertEqual((await self.http.get("/api/runs")).json(), [])
         html = (await self.http.get("/")).text
         hero = html.split('id="hero"', 1)[1].split('id="order-slots"', 1)[0]
         self.assertIn('id="order-prompt"', hero)
         self.assertEqual(hero.count('class="example-prompt"'), 3)
-        self.assertIn("生成像素套图", hero)
+        self.assertIn("预览素材", hero)
         self.assertIn("确认生成", html)
         self.assertRegex(html, r'id="produce-mode">\s*<option value="generate" selected>在线生成')
-        advanced = html.split('<details id="advanced">', 1)[1].split("</details>", 1)[0]
-        self.assertIn("<summary>高级选项</summary>", advanced)
+        before, details = html.split('<details id="advanced">', 1)
+        advanced = details.split("</details>", 1)[0]
+        self.assertIn("<summary>更多设置</summary>", advanced)
         self.assertRegex(advanced, r'id="candidates"[^>]*value="2"')
-        for name in ("palette", "sampling", "tolerance", "clean", "outline", "hex", "json"):
-            self.assertIn(f'id="order-{name}"', advanced)
+        for name in ("order-palette", "order-grid"):
+            self.assertIn(f'id="{name}" role="group"', before)
+        for name in ("provider", "order-sampling", "order-tolerance", "order-clean", "order-outline", "order-hex"):
+            self.assertIn(f'id="{name}"', advanced)
+            self.assertNotIn(f'id="{name}"', before)
         self.assertIn('id="shadows" aria-pressed="true"', html)
         app = (await self.http.get("/static/app.js")).text
-        for label in ("生成候选", "上传 PNG"):
+        for label in ("画一张", "上传 PNG"):
             self.assertIn(label, app)
         # Even without explicit execution flags the API must fill the order.
         os.environ["VOLCENGINE_API_KEY"] = "offline-test-only"

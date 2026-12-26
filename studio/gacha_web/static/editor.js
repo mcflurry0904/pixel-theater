@@ -1,4 +1,4 @@
-import {$, pad, notice, options} from './ui.js'
+import {$, notice, options} from './ui.js'
 
 // Resize always starts from the server's raw file. Never draw a rescaled
 // bitmap into the stage or send a browser-generated thumbnail for processing.
@@ -13,17 +13,23 @@ export function resizeDialog(append,getStyles) {
   function busy(value) {
     for (const el of dialog.querySelectorAll('input, button')) el.disabled=value
     submit.classList.toggle('loading',value)
-    submit.querySelector('span').textContent=value?'正在处理…':'保存为新候选'
+    submit.querySelector('span').textContent=value?'正在处理…':'另存一张'
   }
   dialog.oncancel=e=>{if (submit.disabled) e.preventDefault()}
   dialog.onclose=()=>{target=null}
   $('resize-form').onsubmit=async e=>{
     e.preventDefault()
     if (!target || submit.disabled) return
+    if (!width.validity.valid || !height.validity.valid) {
+      notice('resize-notice','宽和高都要填 1 至 512 之间的整数。')
+      const invalid=width.validity.valid?height:width
+      invalid.focus()
+      return
+    }
     const {run,slot,entry}=target
     const body={index:entry.index,width:width.valueAsNumber,height:height.valueAsNumber}
     busy(true)
-    notice('resize-notice','正在重新像素化并复检…',false)
+    notice('resize-notice','正在调整尺寸…',false)
     try {
       const next=await append(run,slot,'resize',body)
       dialog.close()
@@ -33,7 +39,7 @@ export function resizeDialog(append,getStyles) {
   }
   return async function open(run,slot,entry) {
     target={run,slot,entry}
-    $('resize-slot').textContent=slot.label+' · #'+pad(entry.index)
+    $('resize-slot').textContent=slot.label+' · 第 '+entry.index+' 张'
     $('resize-trim').hidden=!(slot.trim??['character','prop'].includes(slot.kind))
     const actual=entry.qa?.logical_size
     const native=actual && ['edited','library'].includes(entry.source_type)
@@ -59,7 +65,7 @@ export function editor(append) {
   const modal=$('editor'), canvas=$('edit-canvas'), box=$('edit-gridbox'), viewport=$('edit-view')
   const ctx=canvas.getContext('2d',{willReadFrequently:true})
   const tools=[...modal.querySelectorAll('[data-tool]')]
-  let colors, tool, color, brush, frames, cursor, limit, target, pending=false
+  let colors, tool, color, brush, frames, cursor, limit, target, pending=false, grid
 
   function chooseTool(next) {
     tool=next
@@ -77,7 +83,16 @@ export function editor(append) {
     chooseTool('brush')
   }
 
+  function showGrid() {
+    const button=$('edit-grid')
+    // A one-pixel grid covers the whole image at 1×.
+    button.disabled=Number($('edit-zoom').value)<4
+    button.title=button.disabled?'放大到 4 倍即可查看网格':'像素网格'
+    button.setAttribute('aria-pressed',box.classList.toggle('gridded',grid && !button.disabled))
+  }
+
   function zoom() {
+    showGrid()
     const scale=Number($('edit-zoom').value)
     box.style.setProperty('--step',scale+'px')
     canvas.style.width=canvas.width*scale+'px'
@@ -87,7 +102,8 @@ export function editor(append) {
   }
   $('edit-zoom').onchange=zoom
   $('edit-grid').onclick=()=> {
-    $('edit-grid').setAttribute('aria-pressed',box.classList.toggle('gridded'))
+    grid=!grid
+    showGrid()
   }
 
   function buttons() {
@@ -171,7 +187,7 @@ export function editor(append) {
     pending=true
     buttons()
     modal.querySelector('[data-close]').disabled=true
-    notice('edit-notice','正在保存并复检…',false)
+    notice('edit-notice','正在保存…',false)
     try {
       const {run,slot,index}=target
       await append(run,slot,'edit',{index,png:canvas.toDataURL('image/png')})
@@ -191,7 +207,7 @@ export function editor(append) {
     canvas.height=h
     ctx.imageSmoothingEnabled=false
     ctx.drawImage(entry.img,0,0)
-    $('editor-slot').textContent=slot.label+' · #'+pad(entry.index)
+    $('editor-slot').textContent=slot.label+' · 第 '+entry.index+' 张'
     $('editor-size').textContent=w+' × '+h
     colors=run.spec.palette_colors.map(c=>'#'+c.replace(/^#/,'').toLowerCase())
     $('edit-colors').replaceChildren()
@@ -209,8 +225,7 @@ export function editor(append) {
     limit=Math.min(60,Math.max(2,Math.floor(16*1024*1024/(w*h*4))))
     snapshot()
     notice('edit-notice')
-    box.classList.add('gridded')
-    $('edit-grid').setAttribute('aria-pressed','true')
+    grid=true
     modal.showModal()
     const preferred=Math.min((viewport.clientWidth-20)/w,(viewport.clientHeight-20)/h)
     const scales=[1,2,4,6,8,12,16,20,24,32,48]

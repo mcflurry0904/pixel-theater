@@ -97,8 +97,8 @@ export function stage(onChange) {
     $('size').textContent=size.join(' × ')
     const entry=data.picks[data.active]
     const seam=entry?.qa.tile?.seamless
-    $('mode-note').textContent=scene?'拖拽图层 · 方向键微调':animation?'逐帧循环':
-      tile?'3 × 3 平铺'+(seam===undefined?'':seam?' · 接缝通过':' · 接缝警告'):'单图预览'
+    $('mode-note').textContent=scene?'拖动画面元素，方向键微调':animation?'逐帧循环':
+      tile?'3 × 3 平铺'+(seam===undefined?'':seam?' · 无缝':' · 有接缝，试试微修边缘'):'单图预览'
     $('mode-note').classList.toggle('error',tile && seam===false)
     updateTimer(animation)
     if (fitting) fit()
@@ -163,12 +163,22 @@ export function stage(onChange) {
     return {x:rounded(point.x-anchor.x),y:rounded(point.y-anchor.y),w,h,img:entry.img}
   }
 
-  function draw() {
+  // Only artwork belongs in a shared PNG. toBlob takes a snapshot before
+  // returning, so the editing aids can be restored in the same paint cycle.
+  function snapshot() {
+    return new Promise(resolve=>{
+      draw(true)
+      try { canvas.toBlob(resolve,'image/png') }
+      finally { draw() }
+    })
+  }
+
+  function draw(clean=false) {
     if (!data) return
     ctx.clearRect(0,0,canvas.width,canvas.height)
-    if (mode==='scene') drawScene()
-    else drawFrame()
-    if (grid && scale>1) {
+    const painted=mode==='scene'?drawScene(clean):drawFrame()
+    $('save-stage').disabled=!painted
+    if (!clean && grid && scale>1) {
       ctx.fillStyle = '#090e1c42'
       for (let x=0; x<canvas.width; x+=scale) ctx.fillRect(x,0,1,canvas.height)
       for (let y=0; y<canvas.height; y+=scale) ctx.fillRect(0,y,canvas.width,1)
@@ -180,7 +190,7 @@ export function stage(onChange) {
     canvas.dataset.frame=String(frame+1)
     $('frame').value=frame+1
     $('counter').textContent=pad(frame+1)+' / '+pad(frames.length)
-    $('focus-slot').textContent=slot.label+' · '+(entry?'#'+pad(entry.index):'待生成或上传')
+    $('focus-slot').textContent=slot.label+' · '+(entry?'第 '+entry.index+' 张':'待绘制或上传')
     if (!entry?.img) return
     const img=entry.img, w=img.naturalWidth, h=img.naturalHeight
     if (mode==='tile') {
@@ -193,12 +203,14 @@ export function stage(onChange) {
       const y=rounded(a?size[1]-a.y:(size[1]-h)/2)
       ctx.drawImage(img,x*scale,y*scale,w*scale,h*scale)
     }
+    return true
   }
 
-  function drawScene() {
+  function drawScene(clean) {
     const {background} = data.spec.layout
     const bg = data.picks[background]
-    if (bg?.img && !data.hidden.has(background)) {
+    let painted=Boolean(bg?.img && !data.hidden.has(background))
+    if (painted) {
       ctx.drawImage(bg.img,0,0,bg.img.naturalWidth*scale,bg.img.naturalHeight*scale)
       // Backend scanlines match the CLI preview at logical resolution.
       if ($('shadows').getAttribute('aria-pressed')==='true') {
@@ -217,9 +229,11 @@ export function stage(onChange) {
     }
     for (const id of order) {
       const s = sprite(id)
-      if (s) ctx.drawImage(s.img,s.x*scale,s.y*scale,s.w*scale,s.h*scale)
+      if (!s) continue
+      painted=true
+      ctx.drawImage(s.img,s.x*scale,s.y*scale,s.w*scale,s.h*scale)
     }
-    const s = hover && sprite(hover)
+    const s = !clean && hover && sprite(hover)
     if (s) {
       ctx.fillStyle = '#74ffcb'
       for (const dx of [0,1]) for (const dy of [0,1]) {
@@ -238,6 +252,7 @@ export function stage(onChange) {
       input.min = 0
       input.max = data.size[coord === 'x' ? 0 : 1]
     }
+    return painted
   }
 
   function move(x,y) {
@@ -342,9 +357,14 @@ export function stage(onChange) {
   }
   document.querySelectorAll('[data-zoom]').forEach(btn =>
     btn.onclick = () => resize(Number(btn.dataset.zoom)))
+  $('expand').hidden=!document.fullscreenEnabled
   $('expand').onclick = async () => {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await $('stage').requestFullscreen()
+    try {
+      if (document.fullscreenElement) await document.exitFullscreen()
+      else await $('stage').requestFullscreen()
+    } catch {
+      $('mode-note').textContent='暂时无法全屏，请用上方倍数放大'
+    }
   }
   document.addEventListener('fullscreenchange', () => {
     $('expand').title = document.fullscreenElement ? '退出全屏' : '展开舞台'
@@ -352,5 +372,5 @@ export function stage(onChange) {
     if (fitting) fit()
     else resize(zoom)
   })
-  return {load, draw, focus}
+  return {load, draw, focus, snapshot}
 }
