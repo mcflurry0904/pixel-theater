@@ -71,5 +71,7 @@ class Workspace:
         path = Path(name)
         content = self.text(name)
         if self.text(f"rounds/{path.stem}_r{number}{path.suffix}") != content:
+            if name == "script.md" and self.state["phase"] == "SCRIPT_REVIEW":
+                raise ValueError("剧本与审阅快照不一致，请用 grill-script --sync-manual 登记手改稿")
             raise ValueError(f"{name} 与审阅版本不一致，请恢复快照后通过 grill 命令修改")
         return json.loads(content) if name.endswith(".json") else content

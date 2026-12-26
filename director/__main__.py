@@ -38,13 +38,15 @@ def parse():
         if name.startswith("grill-"):
             cmd.add_argument("--approve", action="store_true", help="明确批准当前版本")
             cmd.add_argument("--accept-ai", action="store_true", help="采纳未驳回意见")
-            cmd.add_argument("--human-notes", default="", help="审片票每行如 P1 s1 b3 留白")
+            cmd.add_argument("--human-notes", help="单独使用仅落实人工意见，审片票每行如 P1 s1 / b3 留白")
             cmd.add_argument("--human-notes-file", type=Path)
             cmd.add_argument("--interactive", action="store_true", help="逐项终端裁决")
             if name == "grill-cast":
                 cmd.add_argument("--map", action="append", metavar="NAME=PACK:ASSET")
             else:
                 cmd.add_argument("--reject", action="append", type=int, default=[], help="驳回序号，从 1 开始")
+            if name == "grill-script":
+                cmd.add_argument("--sync-manual", action="store_true", help="登记手改剧本，可同时 --approve")
     cli.set_defaults(max_heal_rounds=3, map=None, reject=())
     return cli.parse_args()
 
@@ -60,10 +62,18 @@ def pairs(values):
 
 
 def adjudicate(flow, args):
-    notes = args.human_notes
+    supplied = args.human_notes is not None or args.human_notes_file is not None
+    if args.command == "grill-script" and args.sync_manual:
+        if args.interactive or args.accept_ai or args.reject or supplied:
+            raise ValueError("--sync-manual 只能与 --approve 一起裁决，请另行审阅新版本")
+        flow.sync_manual(args.approve)
+        return
+    notes = args.human_notes or ""
     if args.human_notes_file:
         notes += "\n" + args.human_notes_file.read_text(encoding="utf-8-sig")
     notes = notes.strip()
+    if supplied and not notes and not (args.accept_ai or args.reject or args.approve):
+        raise ValueError("人工意见为空，请补充意见或明确批准")
     overrides = pairs(args.map)
     explicit = args.approve or args.accept_ai or notes or args.reject or overrides
     if args.interactive and explicit:
@@ -87,14 +97,14 @@ def adjudicate(flow, args):
             flow.approve_cast()
         return
     draft = args.command == "grill-draft"
-    review = flow.review(draft)
-    print(grill.render(review, draft))
-    if interactive:
-        decision = grill.interactive(review, draft)
-    elif explicit:
+    if explicit:
         decision = grill.Decision(args.approve, args.accept_ai, tuple(args.reject), notes)
     else:
-        return
+        review = flow.review(draft)
+        print(grill.render(review, draft))
+        if not interactive:
+            return
+        decision = grill.interactive(review, draft)
     if decision:
         flow.decide(decision, draft)
 

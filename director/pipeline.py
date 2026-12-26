@@ -45,14 +45,26 @@ class Pipeline:
     def write(self, notes=None):
         ws = self.ws
         ws.require("SCRIPT_REVIEW" if notes else "READY")
-        context = {"source.md": grill.blind(ws.text("source.md"))}
+        context = {"source.md": grill.blind(ws.text("source.md"), source=True)}
         if notes:
             context.update({"script.md": grill.blind(self._script()),
                             "script-notes.md": grill.blind(notes)})
-        script = grill.check_script(self.provider.ask("writer", context))
+        self._record_script(self.provider.ask("writer", context))
+
+    def sync_manual(self, approve=False):
+        """Register a manual edit before casting. Never reuse votes on the previous text."""
+        self.ws.require("SCRIPT_REVIEW")
+        self._record_script(self.ws.text("script.md"), manual=True)
+        if approve:
+            self.decide(grill.Decision(approve=True))
+
+    def _record_script(self, text, manual=False):
+        ws = self.ws
+        script = grill.check_script(text)
         number = self.state["script"] + 1
         ws.snapshot("script.md", number, script)
-        ws.save("SCRIPT_REVIEW", script=number, reviewed=False)
+        (ws.root / "script-notes.md").unlink(missing_ok=True)
+        ws.save("SCRIPT_REVIEW", script=number, reviewed=False, manual_script=manual)
 
     def cast(self, manifests=(), notes="", overrides=None):
         ws = self.ws
@@ -109,7 +121,7 @@ class Pipeline:
         self.ws.save("CAST_LOCKED")
 
     def direct(self, review=None):
-        self.ws.require("DRAFT_REVIEW" if review else "CAST_LOCKED")
+        self.ws.require("DRAFT_REVIEW" if review is not None else "CAST_LOCKED")
         directing.rehearse(self.ws, self.provider, self._production(), self.limit, review)
 
     def review(self, draft=False):
@@ -118,17 +130,18 @@ class Pipeline:
         number = self.state["draft" if draft else "script"]
         name = "tickets" if draft else "script-notes"
         history = f"rounds/{name}_r{number}"
+        script = self._script()
         if self.state["reviewed"]:
             return grill.validate_review(ws.load(history + ".json"),
                                          ws.checked("draft.json", number) if draft else None)
-        script = self._script()
         if draft:
             context = {"script.md": script, "draft.json": ws.checked("draft.json", number),
                        "storyboard-readout.md": ws.checked("storyboard-readout.md", number)}
             result = self.provider.ask("critic", context)
             grill.validate_review(result, context["draft.json"])
         else:
-            context = {"source.md": grill.blind(ws.text("source.md")), "script.md": grill.blind(script)}
+            context = {"source.md": grill.blind(ws.text("source.md"), source=True),
+                       "script.md": grill.blind(script)}
             result = grill.validate_review(self.provider.ask("script_critic", context))
         markdown = grill.render(result, draft)
         ws.put(history + ".json", result)
@@ -139,13 +152,17 @@ class Pipeline:
 
     def decide(self, decision, draft=False):
         ws = self.ws
-        review = self.review(draft)
+        ws.require("DRAFT_REVIEW" if draft else "SCRIPT_REVIEW")
+        decision.check_intent()
         kind = "draft" if draft else "script"
         number = self.state[kind]
+        if not draft and decision.approve and self.state.get("manual_script") and not self.state["reviewed"]:
+            self._script()
+            review = dict(summary="制片人直接批准手改稿，未进行 AI 审查。", items=[])
+        else:
+            review = self.review(draft)
         selected = decision.select(review, ws.checked("draft.json", number) if draft else None)
         notes = grill.render(selected, draft, "" if draft else decision.notes)
-        if not decision.approve and not selected["items"] and not decision.notes:
-            raise ValueError("无返工项，需提交补刀或明确批准")
         if decision.approve and any(t["priority"] == "P0" for t in selected["items"]):
             notes += "\n制片人明确放行，以上 P0 已豁免。\n"
         ws.put(f"rounds/{kind}_decision_r{number}.json",

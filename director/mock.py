@@ -41,10 +41,15 @@ def _writer(context):
     return script
 
 
+def _opening_line(script):
+    match = re.search(r"(?m)^主角[：:][ \t]*(.+)$", script)
+    return match[1].strip().strip('“”"') if match else ""
+
+
 def _script_critic(context):
     script = context["script.md"]
     items = []
-    line = re.search("主角：“(.*?)”", script)[1]
+    line = _opening_line(script)
     size = len(re.sub(r"\[.*?\]", "", line))
     if size > 25:
         items.append(dict(priority="P0", question=f"第一拍足足 {size} 字，谁还等得及听回声？",
@@ -83,6 +88,9 @@ def _casting(context):
 
 def _first_draft(context):
     cast, script = context["casting.json"], context["script.md"]
+    line = _opening_line(script)
+    if not line:
+        raise ValueError("离线 mock 的固定三拍排戏需要保留主角对白")
     refs = cast["mapping"]
     pack = context["inventory"][refs["布景"].split(":")[0]]
     stage = {key: pack[key] for key in ("grid_preset", "logical_canvas", "perspective")}
@@ -95,7 +103,7 @@ def _first_draft(context):
     opening = dict(id="b1", channel="live", events=[
         dict(id="play", type="bgm_play", asset=refs["配乐"], at_ms=0),
         dict(id="boast", type="say", entity="hero", at_ms=0, cps=8, box_style="shout",
-             text=re.search("主角：“(.*?)”", script)[1]),
+             text=line),
     ])
     # Deliberately fail validation first, then leave a timing defect for the critic.
     echo = dict(id="b2", channel="spotlight", camera=dict(target="hero", zoom=1.5),

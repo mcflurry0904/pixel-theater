@@ -10,8 +10,11 @@ from http.client import HTTPException
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import grill
+
 _PROMPTS = Path(__file__).resolve().parent / "prompts"
 _ENV = _PROMPTS.parents[1] / ".env"
+_DEFAULT_TIMEOUT = 240
 _ENDPOINTS = {
     "volc": ("VOLCENGINE", "https://ark.cn-beijing.volces.com/api/v3"),
     "openai": ("OPENAI", "https://api.openai.com/v1"),
@@ -25,7 +28,9 @@ def _settings(prefix):
     if _ENV.is_file():
         for line in _ENV.read_text(encoding="utf-8-sig").splitlines():
             entry = re.fullmatch(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*", line)
-            if not entry or not entry[1].startswith(prefix + "_") or entry[1] in os.environ:
+            if not entry or entry[1] in os.environ:
+                continue
+            if not entry[1].startswith(prefix + "_") and entry[1] != "DIRECTOR_HTTP_TIMEOUT":
                 continue
             value = entry[2]
             if value.startswith(("'", '"')):
@@ -54,6 +59,21 @@ def _finite(number):
     return value
 
 
+def _unwrap(content, role):
+    """Remove only a single fence that encloses the entire response."""
+    if not isinstance(content, str):
+        raise ValueError(f"{role} 响应须为文本")
+    text = content.strip()
+    lines = text.split("\n")
+    fences = [i for i, line in enumerate(lines) if line.lstrip().startswith("```")]
+    if not fences:
+        return text
+    if (fences != [0, len(lines) - 1] or lines[-1].strip() != "```"
+            or lines[0][3:].strip().lower() not in ("", "json", "markdown", "md")):
+        raise ValueError(f"{role} 响应只能包含一个完整的外层代码围栏")
+    return "\n".join(lines[1:-1]).strip()
+
+
 def _object(raw, label):
     try:
         data = json.loads(raw, object_pairs_hook=_unique, parse_float=_finite, parse_constant=_finite)
@@ -70,7 +90,14 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def _post(base, key, payload, label):
+def _post(base, key, payload, label, default_timeout=_DEFAULT_TIMEOUT):
+    try:
+        timeout = float(os.environ.get("DIRECTOR_HTTP_TIMEOUT", default_timeout))
+        if not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError
+    except ValueError:
+        raise ValueError("DIRECTOR_HTTP_TIMEOUT 须为有限的正数秒") from None
+
     # Never include request headers, server response bodies or remote URLs in errors.
     try:
         base = base.strip().rstrip("/")
@@ -82,7 +109,7 @@ def _post(base, key, payload, label):
         request = urllib.request.Request(url, json.dumps(payload, ensure_ascii=False).encode("utf-8"),
                                          {"Content-Type": "application/json"})
         request.add_unredirected_header("Authorization", "Bearer " + key)
-        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=120) as response:
+        with urllib.request.build_opener(_NoRedirect()).open(request, timeout=timeout) as response:
             raw = response.read()
     except urllib.error.HTTPError as exc:
         exc.close()
@@ -121,11 +148,12 @@ class Provider:
             {"role": "system", "content": (_PROMPTS / f"{role}.md").read_text(encoding="utf-8")},
             {"role": "user", "content": json.dumps(context, ensure_ascii=False, allow_nan=False)},
         ]
-        content = self.complete(role, messages)
+        content = _unwrap(self.complete(role, messages), role)
         if role == "writer":
-            if not content.strip() or not re.search(r"(?m)^###\s+Beat\s+\S+", content):
-                raise ValueError("writer 未返回分拍的 Markdown 剧本")
-            return content
+            try:
+                return grill.check_script(content)
+            except ValueError as exc:
+                raise ValueError(f"writer 剧本无效，{exc}") from None
         return _object(content, role)
 
     def complete(self, role: str, messages: list[dict]) -> str:
@@ -154,4 +182,5 @@ class Provider:
         if effort:
             payload["reasoning_effort"] = effort
         base = settings.get(prefix + "_BASE_URL", default_url)
-        return _post(base, key, payload, f"{self.name} {role}")
+        timeout = settings.get("DIRECTOR_HTTP_TIMEOUT", _DEFAULT_TIMEOUT)
+        return _post(base, key, payload, f"{self.name} {role}", timeout)

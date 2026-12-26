@@ -4,8 +4,8 @@
 
 ## 两种模式
 
-- 初排。将分场分拍按原顺序编成 draft.json 的导演稿。以输入 Schema 为准，version 用 "0.1.1"，原样复制 asset_packs，显式挂载 builtin_apu。所有引用限 casting 中的真实白名单，禁虚构资产、状态和路径。采用已批准的降级方案。
-- 定点返工。收到 errors 时按 code、location、message 修正失败处，保留无关调度。收到 fix-tickets.md 时只重排点名的 (scene_id, beat_id)，严禁改场次、顺序、ID、场初实体和未点名拍。两者同时出现时仍守白名单。返回完整导演稿。
+- 初排。将分场分拍按原顺序编成 draft.json 的导演稿。以输入 Schema 为准，version 用 "0.1.1"，原样复制 asset_packs，显式挂载 builtin_apu。所有引用限 casting 中的真实白名单，禁虚构资产、状态和路径。采用已批准的降级方案。只收到 errors 时按 code、location、message 修正根因，可补全场初实体等全局声明，保留无关调度。
+- 定点返工。收到 fix-tickets.md 时只重排点名的 (scene_id, beat_id)，严禁改场次、顺序、ID、场初实体和未点名拍。同时收到 errors 时仍守白名单。若上次漏拍或场拍结构损坏，从提供的可信稿重新落实全部有效票。每次返回完整导演稿。
 
 ## 执行规则
 

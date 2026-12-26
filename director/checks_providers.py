@@ -58,6 +58,54 @@ class ProviderTests(unittest.TestCase):
                 ])
         self.assertEqual(dict(os.environ), {"VOLCENGINE_API_KEY": "from-process"})
 
+    def test_whole_response_fences(self):
+        os.environ.update(OPENAI_API_KEY="private-key", OPENAI_MODEL="base")
+        provider = providers.Provider("openai")
+        for role, body, tags in (
+            ("writer", "# 剧名\n### Beat b1 [live]\n主角挥手。", ("markdown", "MD", "")),
+            ("critic", '{"summary":"好","items":[]}', ("json", "JSON", "")),
+        ):
+            expected = body.replace("[live]", "[Live]") if role == "writer" else json.loads(body)
+            for tag in (*tags, None):
+                with self.subTest(role=role, tag=tag):
+                    text = body if tag is None else f"```{tag}\r\n\n{body}\r\n```"
+                    self.read.return_value = _reply(f"   \n{text}\n   ")
+                    self.assertEqual(provider.ask(role, {}), expected)
+
+    def test_no_partial_extraction_or_invalid_fenced_json(self):
+        os.environ.update(OPENAI_API_KEY="private-key", OPENAI_MODEL="base")
+        provider = providers.Provider("openai")
+        for role, body in (("writer", "# 剧名\n### Beat b1 [Live]"), ("critic", "{}")):
+            block = f"```\n{body}\n```"
+            for text in (f"序\n{block}", f"{block}\n尾", f"{block}\n{block}", block[:-1],
+                         f"```unknown\n{body}\n```", f"```\n{block}\n```"):
+                with self.subTest(role=role, text=text), self.assertRaises(ValueError):
+                    self.read.return_value = _reply(text)
+                    provider.ask(role, {})
+        for raw in ('{"a":1,"a":2}', '{"a":NaN}', '{"a":1e999}', "{}{}", "[]", "{"):
+            with self.subTest(raw=raw), self.assertRaises(ValueError):
+                self.read.return_value = _reply(f"```json\n{raw}\n```")
+                provider.ask("critic", {})
+
+    def test_http_timeout_and_invalid_settings(self):
+        os.environ.update(VOLCENGINE_API_KEY="private-key", VOLCENGINE_MODEL="base")
+        provider = providers.Provider("volc")
+        self.read.return_value = _reply("{}")
+        provider.ask("critic", {})
+        self.assertEqual(self.open.call_args.kwargs["timeout"], 240)
+        self.env.write_text("DIRECTOR_HTTP_TIMEOUT=320\n", encoding="utf-8")
+        provider.ask("critic", {})
+        self.assertEqual(self.open.call_args.kwargs["timeout"], 320)
+        os.environ["DIRECTOR_HTTP_TIMEOUT"] = "12.5"
+        provider.ask("critic", {})
+        self.assertEqual(self.open.call_args.kwargs["timeout"], 12.5)
+        self.open.reset_mock()
+        for value in ("", "bad", "0", "-1", "inf", "NaN"):
+            with self.subTest(value=value), self.assertRaisesRegex(ValueError, "DIRECTOR_HTTP_TIMEOUT"):
+                os.environ["DIRECTOR_HTTP_TIMEOUT"] = value
+                provider.ask("critic", {})
+        self.open.assert_not_called()
+
     def test_invalid_configuration_does_not_send(self):
         for name, prefix in _REAL:
             with self.subTest(provider=name):

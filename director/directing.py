@@ -1,7 +1,7 @@
 """Protocol validation, bounded healing, and publication of a playable revision."""
 
 import json
-import re
+from copy import deepcopy
 from pathlib import Path
 
 from protocol import simulator, validator
@@ -64,28 +64,16 @@ def validate(draft, mounts, cast, root):
     return report
 
 
-def _targets(draft, errors):
-    """Narrow first-pass healing when all diagnostics are local to known beats."""
-    targets = set()
-    for error in errors:
-        match = re.match(r"\$\.scenes\[(\d+)\]\.beats\[(\d+)\]", error["location"])
-        if not match or error["code"] in {"E_BEAT_DUPLICATE", "E_REQUIRED", "E_STRUCTURE"}:
-            return None
-        try:
-            scene = draft["scenes"][int(match[1])]
-            targets.add((scene["id"], scene["beats"][int(match[2])]["id"]))
-        except (KeyError, IndexError, TypeError):
-            return None
-    return targets
-
-
 def rehearse(ws, provider, context, limit, review=None):
     number = ws.state["draft"] + 1
     context["schema"] = json.loads(_SCHEMA.read_text(encoding="utf-8"))
-    allowed = None
-    if review:
-        allowed = {grill.ticket_key(t) for t in review["items"]}
-        context.update({"draft.json": ws.checked("draft.json", number - 1),
+    # An error at a beat may require a scene-level declaration. Only review
+    # tickets impose a lock, always against the last published revision.
+    locked = None
+    if review is not None:
+        locked = ws.checked("draft.json", number - 1)
+        allowed = frozenset(grill.ticket_key(t) for t in review["items"])
+        context.update({"draft.json": deepcopy(locked),
                         "fix-tickets.md": grill.render(review, True),
                         "tickets": review["items"]})
 
@@ -99,22 +87,29 @@ def rehearse(ws, provider, context, limit, review=None):
             raise ValueError("导演应返回 JSON 对象")
         prefix = f"rounds/attempt_{attempt}_{step}"
         ws.put(prefix + ".json", draft)
-        if allowed is not None:
-            draft, blocked = grill.merge_locked(context["draft.json"], draft, allowed)
-            if blocked:
-                log.extend(dict(step=step, **entry) for entry in blocked)
-                ws.put(f"rounds/intercepts_{attempt}.json", log)
-        report = validate(draft, context["asset_packs"], context["casting.json"], ws.root)
+        report = None
+        if locked is not None:
+            try:
+                draft, blocked = grill.merge_locked(locked, draft, allowed)
+            except ValueError as exc:
+                # Preserve the malformed response in rounds only. A retry starts
+                # from the trusted revision and the same set of tickets.
+                draft = deepcopy(locked)
+                report = dict(ok=False, warnings=[], errors=[dict(
+                    code="E_STRUCTURE", severity="error", location="$.scenes",
+                    message=f"{exc}，请按原有场拍 ID 返回包含全部点名拍的完整卡带")])
+            else:
+                if blocked:
+                    log.extend(dict(step=step, **entry) for entry in blocked)
+                    ws.put(f"rounds/intercepts_{attempt}.json", log)
+        if report is None:
+            report = validate(draft, context["asset_packs"], context["casting.json"], ws.root)
         ws.put(prefix + "_validation.json", report)
         if report["ok"]:
             break
         ws.save(ws.state["phase"], validation=report)
         if step == limit:
             raise validator.ValidationError(report)
-        # A structural error can conceal a timing error on a different beat.
-        # Only the outer review lock survives across all healing steps.
-        if review is None:
-            allowed = _targets(draft, report["errors"])
         context.update({"draft.json": draft, "errors": report["errors"]})
 
     timeline = simulator.compile(draft, base_dir=ws.root)

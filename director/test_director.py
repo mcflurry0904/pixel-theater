@@ -17,6 +17,7 @@ from . import directing, evals, grill
 from .pipeline import Pipeline
 from .providers import Provider
 from .checks_assets import AssetTests
+from .checks_healing import HealingTests
 from .checks_providers import ProviderTests
 
 ROOT = Path(__file__).resolve().parent
@@ -277,8 +278,8 @@ class ProductionTests(unittest.TestCase):
         with patch.object(self.provider, "ask", two_errors):
             self.flow.direct()
         self.assertEqual(self.flow.state["heal_rounds"], 2)
-        self.assertEqual(self.flow.state["intercepts"], [dict(step=2, scene_id="s1", beat_id="b2")])
-        self.assertEqual(self.ws.load("draft.json")["scenes"][0]["beats"][1]["camera"]["zoom"], 2)
+        self.assertEqual(self.flow.state["intercepts"], [])
+        self.assertEqual(self.ws.load("draft.json")["scenes"][0]["beats"][1]["camera"]["zoom"], 3)
 
     def test_cast_override_and_voice_lock(self):
         self.flow.init(SOURCE, [VISUAL])
@@ -338,7 +339,7 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(cli("run", "--source", SOURCE, "--manifest", VISUAL,
                              "--provider", "mock"), "SCRIPT_REVIEW")
         self.assertIn("--provider mock", self.ws.load("state.json")["next"])
-        cli("grill-script", "--interactive", stdin="y\ny\n眨眼\n\nrevise\n")
+        cli("grill-script", "--interactive", stdin="revise\ny\ny\n眨眼\n\n")
         self.assertIn("眨眼", self.ws.text("script.md"))
         cli("grill-script", "--approve")
         self.assertEqual(cli("run"), "CAST_REVIEW")
@@ -348,6 +349,113 @@ class ProductionTests(unittest.TestCase):
         cli("grill-draft", "--human-notes-file", self.root / "notes.md", "--accept-ai")
         self.assertEqual(cli("grill-draft", "--approve"), "DONE")
         self.assertEqual(cli("status"), "DONE")
+
+    def test_source_facts_reach_both_writing_roles(self):
+        facts = "凌晨 2:30 开场，12:00 结束，比分 3:2。主角:等等！声响有 200ms 延迟。"
+        source = self.root.parent / "facts.md"
+        source.write_text(facts, encoding="utf-8")
+        self.flow.init(source, [])
+        self.flow.run()
+        for role in ("writer", "script_critic"):
+            self.assertEqual(self.provider.contexts(role)[0]["source.md"], facts)
+        self.assertEqual(self.flow.state["phase"], "SCRIPT_REVIEW")
+        with self.assertRaises(ValueError):
+            grill.check_script("# 测试\n### Beat b1 [Live]\n" + facts)
+
+    def test_human_only_excludes_ai_and_its_summary(self):
+        self.flow.init(SOURCE, [VISUAL])
+        self.flow.run()
+        self.flow.decide(grill.Decision(notes="眨眼"))
+        notes = self.provider.contexts("writer")[-1]["script-notes.md"]
+        self.assertIn("眨眼", self.ws.text("script.md"))
+        self.assertNotIn("压短", notes)
+        self.assertNotIn("先减字", notes)
+        self.assertEqual(len(self.flow.review()["items"]), 2)
+        self.flow.decide(grill.Decision(accept=True))
+        self.flow.decide(grill.Decision(approve=True))
+        self.flow.cast()
+        self.flow.approve_cast()
+        self.flow.direct()
+        before = self.ws.load("draft.json")["scenes"][0]["beats"]
+        self.flow.decide(grill.Decision(notes="P1 s1 / b3 延长停顿"), True)
+        after = self.ws.load("draft.json")["scenes"][0]["beats"]
+        self.assertEqual(after[:2], before[:2])
+        self.assertNotEqual(after[2], before[2])
+        last = self.provider.contexts("director")[-1]
+        self.assertEqual([item["beat_id"] for item in last["tickets"]], ["b3"])
+        self.assertNotIn("反转太急", last["fix-tickets.md"])
+        self.assertEqual(self.flow.review(True)["items"][0]["beat_id"], "b2")
+
+    def test_empty_rework_never_invokes_creative_roles(self):
+        self.flow.init(SOURCE, [VISUAL])
+        self.flow.write()
+        with patch.object(self.provider, "ask", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "无有效返工项"):
+                self.flow.decide(grill.Decision(notes="  "))
+        self.flow.review()
+        calls = len(self.provider.calls)
+        for decision in (grill.Decision(reject=(1, 2)), grill.Decision(notes="  \n")):
+            with self.assertRaisesRegex(ValueError, "无有效返工项"):
+                self.flow.decide(decision)
+        self.assertEqual(len(self.provider.calls), calls)
+        self.flow.decide(grill.Decision(accept=True))
+        with patch.object(self.provider, "ask", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "无有效返工项"):
+                self.flow.decide(grill.Decision(accept=True))
+        self.assertEqual(self.flow.state["script"], 2)
+        self.flow.decide(grill.Decision(approve=True))
+        self.flow.cast()
+        self.flow.approve_cast()
+        self.flow.direct()
+        self.flow.review(True)
+        with patch.object(self.provider, "ask", side_effect=AssertionError):
+            with self.assertRaisesRegex(ValueError, "无有效返工项"):
+                self.flow.decide(grill.Decision(reject=(1,)), True)
+        self.assertEqual(self.flow.state["draft"], 1)
+
+    def test_sync_manual_resets_review_and_rechecks_new_script(self):
+        self.flow.init(SOURCE, [VISUAL])
+        self.flow.run()
+        original = self.ws.text("script.md")
+        self.ws.put("script.md", "  # 新稿\n### Beat b1 [live]\n主角:等等  ")
+        with self.assertRaisesRegex(ValueError, "sync-manual"):
+            self.flow.review()
+        with patch.object(self.provider, "ask", side_effect=AssertionError):
+            self.flow.sync_manual()
+        self.assertEqual(self.flow.state["script"], 2)
+        self.assertFalse(self.flow.state["reviewed"])
+        self.assertFalse((self.root / "script-notes.md").exists())
+        self.assertEqual(self.ws.text("rounds/script_r1.md"), original)
+        revised = "# 新稿\n### Beat b1 [Live]\n主角:等等"
+        self.assertEqual(self.ws.text("rounds/script_r2.md"), revised)
+        self.assertEqual(self.ws.text("script.md"), revised)
+        self.flow.run()
+        self.assertEqual(self.provider.contexts("script_critic")[-1]["script.md"], revised)
+        self.assertEqual(self.flow.review()["items"], [])
+        self.assertTrue(self.ws.load("rounds/script-notes_r1.json")["items"])
+        self.assertTrue(self.flow.state["reviewed"])
+
+    def test_sync_rejects_bad_script_and_cli_can_lock_without_llm(self):
+        self.flow.init(SOURCE, [VISUAL])
+        self.flow.run()
+        self.ws.put("script.md", "# 修改\n### Beat b1 [Live]\nart:hare")
+        before = hashes(self.root)
+        with self.assertRaisesRegex(ValueError, "库存"):
+            self.flow.sync_manual(approve=True)
+        self.assertEqual(hashes(self.root), before)
+        self.ws.put("script.md", "# 修改\n### Beat b1 [overlay]\n主角:等等")
+        result = subprocess.run(
+            [sys.executable, "-m", "director", "grill-script", "--work-dir", self.root,
+             "--sync-manual", "--approve", "--provider", "volc"], cwd=ROOT.parent,
+            capture_output=True, text=True, env=dict(os.environ, VOLCENGINE_API_KEY="",
+                                                    PYTHONDONTWRITEBYTECODE="1"))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.ws.load("state.json")["phase"], "SCRIPT_LOCKED")
+        self.assertIn("[Overlay]", self.ws.text("rounds/script_r2.md"))
+        self.assertTrue(self.ws.load("rounds/script_decision_r2.json")["decision"]["approve"])
+        self.assertFalse((self.root / "rounds/script-notes_r2.json").exists())
+        with self.assertRaisesRegex(ValueError, "SCRIPT_REVIEW"):
+            Pipeline(self.root, self.provider).sync_manual()
 
 
 class BoundaryTests(unittest.TestCase):
@@ -359,9 +467,39 @@ class BoundaryTests(unittest.TestCase):
                 evals.check_imports(example, "probe")
 
     def test_blind_inputs(self):
-        for example in ('"pack_id": "art"', "art:hare", "position=[123, 45]", "240x135",
-                        "at_ms=3", "x=72", "镜头 150ms", "camera.zoom=2", "画:角色", "art:123",
+        for example in ('"pack_id": "art"', "art:hare", "builtin_apu:ping", "logical_canvas",
+                        "position=[12,34]", "240x135", "at_ms=3", "x=72", "镜头 150ms",
+                        "camera.zoom=2", "art:123", "123:abc", "引用art:hare。",
                         "(-5.2, 3)", "镜头急推2倍"):
-            with self.assertRaises(ValueError):
+            with self.subTest(example=example), self.assertRaises(ValueError):
                 grill.blind(example)
-        self.assertEqual(grill.blind("[BGM:轻快][p=180]"), "[BGM:轻快][p=180]")
+        for example in ("凌晨 2:30", "12:00", "比分 3:2", "主角:等等", "画:角色", "[Cut-in: 怕！]",
+                        "[Cut-in:喊词]", "[BGM:轻快][p=180]"):
+            self.assertEqual(grill.blind(example), example)
+        for example in ("art:hare", "builtin_apu:ping", "position=[12,34]", "logical_canvas"):
+            with self.assertRaises(ValueError):
+                grill.blind(example, source=True)
+
+    def test_normalize_script_headings(self):
+        script = " \n# 标题\n### Beat a [live]\n### Beat b [SPOTLIGHT]\n### Beat c [oVeRlAy]\n  "
+        self.assertEqual(grill.check_script(script),
+                         "# 标题\n### Beat a [Live]\n### Beat b [Spotlight]\n### Beat c [Overlay]")
+        for text in ("### Beat 1 [live]", "# 标题", "# 标题\n### Beat 1 [other]",
+                     "# 标题\n### Beat 1 [live]\n### Beat 2 [other]", "# 标题\n### Beat 1 [live] [overlay]"):
+            with self.assertRaises(ValueError):
+                grill.check_script(text)
+
+    def test_ticket_separators(self):
+        for target in ("s1 / b2", "s1/b2", "s1 b2"):
+            ticket, = grill.human_tickets(f"P1 {target} 延长停顿")
+            self.assertEqual(grill.ticket_key(ticket), ("s1", "b2"))
+            self.assertEqual(ticket["direction"], "延长停顿")
+        with self.assertRaises(ValueError):
+            grill.human_tickets("P1 s1 / 延长停顿")
+
+    def test_interactive_approve_or_pause_never_collects_notes(self):
+        for action in ("approve", "pause"):
+            with patch("builtins.input", side_effect=[action]) as read:
+                decision = grill.interactive({"items": [{"priority": "P0"}]})
+            self.assertEqual(read.call_count, 1)
+            self.assertEqual(decision, grill.Decision(approve=True) if action == "approve" else None)

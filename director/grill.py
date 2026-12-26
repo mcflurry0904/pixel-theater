@@ -6,23 +6,40 @@ from copy import deepcopy
 from dataclasses import dataclass
 
 
-def blind(text):
-    # Apply to all untrusted text entering the writing room, including revisions.
-    material = re.sub(r"\[(BGM|SFX|静音|状态[+-]|道具[+-]):", r"[\1：", text)
-    if re.search(r'(?i)\b(?:pack_id|asset_id|logical_canvas|logical_size|at_ms|duration_ms|'
-                 r'camera\.zoom|pixel_snap|safe_height|voice_blip|grid_preset)\b|manifest\.json|'
-                 r'(?<![\w.-])[\w.-]+:[\w.-]+|\d+\s*(?:px|ms\b|毫秒|像素|[x×]\s*\d+)'
-                 r'|镜头[^，。\n]{0,10}\d+(?:\.\d+)?\s*倍|[\[(（]\s*-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?\s*[\])）]|'
-                 r'(?:position|zoom|\b[xy])["\']?\s*[:=：]\s*[-\d\[]', material):
+_REFERENCE = re.compile(r"(?<![\w.-])\w[\w.-]*:\w[\w.-]*", re.ASCII)
+_PARAMETERS = re.compile(
+    r'\b(?:pack_id|asset_id|logical_canvas|logical_size|at_ms|duration_ms|'
+    r'camera\.zoom|pixel_snap|safe_height|voice_blip|grid_preset)\b|manifest\.json|'
+    r'\d+\s*(?:px|像素|[x×]\s*\d+)|镜头[^，。\n]{0,10}\d+(?:\.\d+)?\s*倍|'
+    r'[\[(（]\s*-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?\s*[\])）]|'
+    r'(?:position|zoom|\b[xy])["\']?\s*[:=：]\s*[-\d\[]', re.ASCII | re.I)
+_CHANNEL = re.compile(r"\[(live|spotlight|overlay)\]", re.I)
+
+
+def blind(text, *, source=False):
+    # Preserve numeric times and scores, and the colon introducing a dramatic cue.
+    material = re.sub(r"\[(BGM|SFX|Cut-in|静音|状态[+-]|道具[+-]):", r"[\1：", text, flags=re.I)
+    asset = any(re.search(r"[A-Za-z]", ref[0]) for ref in _REFERENCE.finditer(material))
+    if asset or _PARAMETERS.search(material):
         raise ValueError("盲写材料含库存引用或工程参数，请移除后重试")
+    if not source and re.search(r"\d+\s*(?:ms\b|毫秒)", material, re.ASCII | re.I):
+        raise ValueError("剧本及补刀禁写毫秒时间轴，句内停顿请使用 [p=<ms>]")
     return text
 
 
 def check_script(text):
-    if (not isinstance(text, str) or not text.startswith("# ")
-            or not re.search(r"(?m)^### Beat .+\[(Live|Spotlight|Overlay)\]", text)):
+    text = text.strip() if isinstance(text, str) else ""
+    if not re.match(r"# [ \t]*\S", text):
+        raise ValueError("剧本缺少 # 标题")
+    lines = text.splitlines()
+    beats = [i for i, line in enumerate(lines) if re.match(r"^###\s+Beat\b", line, re.I)]
+    if not beats:
         raise ValueError("编剧应返回含分拍通道的 Markdown 剧本")
-    return blind(text)
+    for i in beats:
+        if len(_CHANNEL.findall(lines[i])) != 1:
+            raise ValueError(f"第 {i + 1} 行 Beat 须有一个合法通道")
+        lines[i] = _CHANNEL.sub(lambda m: f"[{m[1].capitalize()}]", lines[i])
+    return blind("\n".join(lines))
 
 
 def beat_map(draft):
@@ -71,6 +88,7 @@ def render(review, draft=False, notes=""):
 
 
 def human_tickets(text):
+    text = text.strip()
     if text.startswith(("[", "{")):
         data = json.loads(text)
         if isinstance(data, dict) and isinstance(data.get("items"), list):
@@ -82,7 +100,7 @@ def human_tickets(text):
     for line in text.splitlines():
         if not line.strip():
             continue
-        match = re.fullmatch(r"(P[01])\s+([^/\s]+)[/\s]([^\s]+)\s+(.+)", line.strip())
+        match = re.fullmatch(r"(P[01])\s+([^/\s]+)(?:\s*/\s*|\s+)([^/\s]+)\s+(.+)", line.strip())
         if not match:
             raise ValueError("每行一张票，格式如 P1 s1 b3 延长停顿")
         priority, scene, beat, note = match.groups()
@@ -99,29 +117,46 @@ class Decision:
     notes: str = ""
     auto: bool = False
 
+    def __post_init__(self):
+        self.notes = self.notes.strip()
+
+    def check_intent(self):
+        if self.approve and (self.notes or self.accept):
+            raise ValueError("批准和返工不能同时指定")
+        if not (self.approve or self.accept or self.reject or self.notes or self.auto):
+            raise ValueError("无有效返工项，请补充意见、采纳 AI 条目或明确批准")
+
     def select(self, review, draft=None):
+        self.check_intent()
         items = review["items"]
         if any(i < 1 or i > len(items) for i in self.reject):
             raise ValueError("驳回编号越界")
-        if self.approve and (self.notes or self.accept):
-            raise ValueError("批准和返工不能同时指定")
-        selected = [t for i, t in enumerate(items, 1) if i not in self.reject]
+        selected = []
+        if self.approve or self.auto or self.accept or self.reject:
+            selected = [t for i, t in enumerate(items, 1) if i not in self.reject]
         if self.auto:
             if not any(t["priority"] == "P0" for t in selected):
                 self.approve = True
             elif draft is not None:
                 selected = [t for t in selected if t["priority"] == "P0"]
-        if draft is not None and self.notes:
-            selected.extend(human_tickets(self.notes))
         # The original summary can repeat rejected suggestions. Never pass it
         # back to a creative role when the producer has filtered the list.
         summary = review["summary"]
-        if not self.approve and (self.reject or len(selected) != len(items)):
+        if not self.approve and (not selected or len(selected) != len(items)):
             summary = "仅落实下列有效意见。"
+        if draft is not None and self.notes:
+            selected.extend(human_tickets(self.notes))
+        if not self.approve and not selected and not self.notes:
+            raise ValueError("无有效返工项，请补充意见、采纳 AI 条目或明确批准")
         return validate_review(dict(summary=summary, items=selected), draft)
 
 
 def interactive(review, draft=False):
+    action = input("输入 approve 批准、revise 返工、pause 暂停 > ").strip()
+    if action == "approve":
+        return Decision(approve=True)
+    if action != "revise":
+        return None
     rejected = []
     for index, item in enumerate(review["items"], 1):
         print(encode_item(item))
@@ -135,11 +170,7 @@ def interactive(review, draft=False):
     notes = []
     while line := input(f"补刀（{prompt}，回车结束）> ").strip():
         notes.append(line)
-    action = input("输入 approve 批准、revise 返工，其他暂停 > ").strip()
-    if action not in ("approve", "revise"):
-        return None
-    return Decision(approve=action == "approve", accept=action == "revise",
-                    reject=tuple(rejected), notes="\n".join(notes))
+    return Decision(accept=True, reject=tuple(rejected), notes="\n".join(notes))
 
 
 def encode_item(item):
