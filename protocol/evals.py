@@ -106,6 +106,9 @@ def _mutations():
     ):
         yield _COMEDY, code, path, value, path
 
+    # Keep the negative offset but remove permission to cut off the earlier line.
+    yield _COMEDY, "E_DIALOGUE_OVERLAP", reply + ".interrupts", _DELETE, reply
+
     second = focus + ".events"
     for code, path, value in (
         ("E_SCENE_DUPLICATE", "$.scenes[1].id", "bridge"),
@@ -177,6 +180,11 @@ def _invariants(comedy, adventure):
                        and live["camera"]["zoom"] == 1 and live["camera"]["target"] is None)
     yield "插播复原", (room[3]["initial"]["overlay"]["active"] and room[3]["duration_ms"] == 1200
                        and not room[4]["initial"]["overlay"]["active"] and not room[4]["initial"]["overlay"]["tracks"])
+    variant = json.loads(_COMEDY.read_text(encoding="utf-8"))
+    variant["scenes"][0]["beats"][4].update(channel="spotlight", camera={"zoom": 2})
+    spotlight = simulator.compile(variant, _EXAMPLES)["scenes"][0]["beats"][4]
+    yield "插播直切特写", (spotlight["initial"]["overlay"] == dict(active=False, layout="center_card", tracks=[])
+                           and spotlight["duration_ms"] == 520)
     yield "负偏移抢话", first["promise"]["end_ms"] == first["reply"]["start_ms"] == 1015
     yield "并行与局部时钟", first["walk"]["start_ms"] == first["promise"]["start_ms"] == room[1]["events"][0]["start_ms"] == 0
     yield "切断主轨", focus["bgm"] == "chip:bounce" and room[1]["final"]["bgm"] is None

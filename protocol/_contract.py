@@ -31,6 +31,8 @@ def _fixture():
                          reference_path="raw/idle_01.png", reference_sha256="b" * 64),
         "wave_002": dict(source_type="resized", parent_index=1, parent_sha256="c" * 64,
                          target_size=[19, 30]),
+        "spark_001": dict(source_type="imported", filename="spark_001.png"),
+        "spark_002": dict(source_type="imported", filename="spark_002.png"),
     }
     slots = {}
     for key, source in sources.items():
@@ -46,8 +48,11 @@ def _fixture():
                     source=dict(index=2 if key == "wave_002" else 1, **source), qa=qa)
         if not bg:
             qa.update(require_cutout=True, transparent_ratio=0.2, border_touch_ratio=0.1, cutout_warning=False)
-            slot.update(group="player", state=key.split("_")[0], appearance="披风", summary="侧身")
-        if key.startswith("wave_"):
+            if key.startswith("spark_"):
+                slot.update(kind="vfx", group="spark", keep_main_component=False)
+            else:
+                slot.update(group="player", state=key.split("_")[0], appearance="披风", summary="侧身")
+        if key.startswith(("wave_", "spark_")):
             slot.update(frame=int(key[-1]), frame_count=2)
         slots[key] = slot
 
@@ -143,6 +148,14 @@ def _check_mount(path, data):
     _require(assets[scene["background"]]["anchor"] == "top_left", "背景锚点错误")
     paths = assets[actor["asset"]]["states"]["wave"]["paths"]
     _require(paths == ["assets/wave_001.pixel.png", "assets/wave_002.pixel.png"], "动作帧顺序错误")
+    sparks = ["spark_001", "spark_002"]
+    paths = [f"assets/{key}.pixel.png" for key in sparks]
+    for key, image in zip(sparks, paths):
+        frame = assets.get(f"{pack}:{key}", {})
+        _require(frame.get("path") == image, f"特效单帧无法独立引用 {key}")
+        _require(frame.get("default_state") == "default", f"无名特效缺少默认状态 {key}")
+        sequence = frame["states"]["default"]
+        _require(sequence["slots"] == sparks and sequence["paths"] == paths, "特效帧顺序错误")
     compiled = timeline["scenes"][0]["beats"][0]
     states = [compiled[key]["entities"]["a"]["state"] for key in ("initial", "final")]
     _require(states == ["idle", "wave"], "槽位默认状态或切换错误")

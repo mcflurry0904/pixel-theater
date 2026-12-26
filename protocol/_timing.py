@@ -84,4 +84,12 @@ def schedule(events, path, report):
         ordered.append((i, event))
         for child in waiting.get(i, ()):
             heappush(ready, (start, child))
+
+    # A cut-in at the same time as the next line may have just shortened the old one.
+    previous_end = 0
+    for i, event in ordered:
+        if event["type"] == "say":
+            if event["start_ms"] < previous_end:
+                report("E_DIALOGUE_OVERLAP", f"{path}[{i}]", event["id"])
+            previous_end = event["end_ms"]
     return ordered

@@ -47,6 +47,7 @@ ERRORS = {
     "E_INTERRUPT_UNKNOWN": "打断目标不在本拍",
     "E_INTERRUPT_TYPE": "打断目标不是 say",
     "E_INTERRUPT_ORDER": "打断自己、未来或已结束的对白",
+    "E_DIALOGUE_OVERLAP": "底部对话框仍有未结束的对白",
     "E_OVERLAY_INACTIVE": "插播通道未显式开启",
     "E_OVERLAY_EMPTY": "插播通道缺轨道或轨道为空",
     "E_CUT_IN_CROP": "缺少所需裁切倍率或倍率非法",
@@ -156,10 +157,11 @@ def _from_slots(data):
         anchor = slot.get("anchor")
         if anchor and kind != "background":
             entry["anchor"] = [round(anchor["x"]), anchor["y"]]
-        if "state" in slot:
-            entry["default_state"] = slot["state"]
+        if "state" in slot or "frame" in slot or "frame_count" in slot:
+            state = slot.get("state", "default")
+            entry["default_state"] = state
             group = (kind, slot.get("group", key))
-            groups[group][slot["state"]].append((slot.get("frame", 1), key))
+            groups[group][state].append((slot.get("frame", 1), key))
         assets[key] = entry
     states = {
         group: {name: {"paths": [assets[key]["path"] for _, key in sorted(frames)],

@@ -35,12 +35,43 @@ def move(name, actor, x, duration=100, at=0, mode="auto"):
                 duration_ms=duration, at_ms=at)
 
 
+def say(name, actor, at, **extra):
+    return dict(id=name, type="say", entity=actor, at_ms=at, text="等等", cps=2,
+                box_style="normal", **extra)
+
+
 def cli(*args):
     return subprocess.run([sys.executable, "-B", "-m", "protocol", *args], cwd=HERE.parent,
                           capture_output=True, encoding="utf-8", timeout=20)
 
 
 class SchedulingTests(unittest.TestCase):
+    def test_simultaneous_lines_conflict_in_execution_order(self):
+        cart = single_beat(say("a", "hare", 0), say("b", "rook", 0))
+        errors = validator.validate(cart, EXAMPLES)["errors"]
+        self.assertEqual([(e["code"], e["location"]) for e in errors],
+                         [("E_DIALOGUE_OVERLAP", "$.scenes[0].beats[0].events[1]")])
+
+    def test_overlap_reports_later_line_at_original_index(self):
+        cart = single_beat(say("later", "rook", 999), dict(id="cue", type="bgm_stop", at_ms=500),
+                           say("first", "hare", 0))
+        errors = validator.validate(cart, EXAMPLES)["errors"]
+        self.assertEqual([(e["code"], e["location"]) for e in errors],
+                         [("E_DIALOGUE_OVERLAP", "$.scenes[0].beats[0].events[0]")])
+
+    def test_interrupted_and_adjacent_lines_share_the_box(self):
+        beat = play(say("a", "hare", 0), say("b", "rook", 200, interrupts="a"), say("c", "hare", 1200))
+        self.assertEqual([(e["start_ms"], e["end_ms"]) for e in beat["events"]],
+                         [(0, 200), (200, 1200), (1200, 2200)])
+
+    def test_cut_in_frees_the_box_even_when_listed_after_the_next_line(self):
+        cut = dict(id="cut", type="cut_in", entity="rook", crop_scale=2, shout_text="停",
+                   slash_angle=20, palette_accent="#ffce42", at_ms=300, duration_ms=200,
+                   hitstop_ms=40, interrupts="a")
+        beat = play(say("a", "hare", 0), say("b", "rook", 300), cut)
+        self.assertEqual(beat["events"][0]["end_ms"], 300)
+        self.assertEqual(beat["events"][1]["start_ms"], 300)
+
     def test_forward_references_and_equal_start_order(self):
         beat = play(dict(id="child", type="bgm_stop", after="parent"),
                     dict(id="first", type="bgm_stop", at_ms=10),
@@ -88,6 +119,23 @@ class SchedulingTests(unittest.TestCase):
 
 
 class StageTests(unittest.TestCase):
+    def test_overlay_to_spotlight_resets_only_overlay_before_overrides(self):
+        cart = example("office_comedy.json")
+        overlay, focus = cart["scenes"][0]["beats"][-2:]
+        overlay["overlay"]["layout"] = "diagram"
+        overlay.update(camera={"zoom": 2}, world={"paused": True})
+        focus["channel"] = "spotlight"
+        for override in ({}, {"layout": "split_top"}):
+            with self.subTest(override=override):
+                focus["overlay"] = override
+                before, after = simulator.compile(cart, EXAMPLES)["scenes"][0]["beats"][-2:]
+                self.assertEqual(before["duration_ms"], 1200)
+                self.assertEqual(after["duration_ms"], 520)
+                self.assertEqual(after["initial"]["overlay"],
+                                 {"active": False, "layout": "center_card", "tracks": [], **override})
+                self.assertEqual(after["initial"]["camera"]["zoom"], 2)
+                self.assertTrue(after["initial"]["world"]["paused"])
+
     def test_snapshots_do_not_alias_input_or_each_other(self):
         cart = example("office_comedy.json")
         original = deepcopy(cart)
@@ -183,6 +231,29 @@ class StageTests(unittest.TestCase):
 
 
 class ContractTests(unittest.TestCase):
+    def test_stateless_frames_mount_as_default_animation_and_individual_slots(self):
+        pack = _fixture()
+        pack["slots"] = dict(reversed(pack["slots"].items()))
+        keys = ["spark_001", "spark_002"]
+        # Either frame marker alone is sufficient to join the sequence.
+        del pack["slots"][keys[0]]["frame"], pack["slots"][keys[1]]["frame_count"]
+        cart = single_beat()
+        ref = pack["pack_id"]
+        cart["asset_packs"] = [dict(pack_id=ref, manifest="manifest.json")]
+        scene = cart["scenes"][0]
+        scene.update(background=f"{ref}:sky", entities=[dict(id="fx", asset=f"{ref}:spark_002", position=[40, 50])])
+        scene["beats"][0].update(channel="overlay", overlay=dict(active=True, tracks=[
+            dict(asset=f"{ref}:spark_001", state="default", at_ms=0, duration_ms=200)]))
+        with TemporaryDirectory(dir=HERE) as work:
+            (Path(work) / "manifest.json").write_text(json.dumps(pack), encoding="utf-8")
+            timeline = simulator.compile(cart, work)
+        self.assertEqual(timeline["scenes"][0]["beats"][0]["initial"]["entities"]["fx"]["state"], "default")
+        paths = [pack["slots"][key]["path"] for key in keys]
+        for key, path in zip(keys, paths):
+            asset = timeline["assets"][f"{ref}:{key}"]
+            self.assertEqual(asset["path"], path)
+            self.assertEqual(asset["states"]["default"], dict(slots=keys, paths=paths))
+
     def test_second_visual_pack_checked_even_when_unused(self):
         cart = single_beat()
         extra = example("visual/manifest.json")

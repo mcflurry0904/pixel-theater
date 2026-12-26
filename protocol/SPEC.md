@@ -30,8 +30,10 @@ ID 非空，不含空白和冒号。引用统一为 `<pack_id>:<asset_id>`。文
 
 工坊映射清单可直接挂载。保留 `pack_id`、`perspective`、`palette_id`，把 `canvas_size` 与各槽
 `logical_size` 的 `width`、`height` 转为整数对。`grid_preset` 缺失时按背景尺寸集合推断，
-仅有 240×135 时取 crisp，其他取 retro。`slots` 键就是资产 ID。按 `kind`、`group` 归集有名
-`state`，同状态的 `frame` 从 1 起、共 `frame_count` 帧。编译后的状态含按顺序排列的 paths 和 slots，逐帧使用该槽的尺寸与锚点。原槽仍可独立引用。
+仅有 240×135 时取 crisp，其他取 retro。`slots` 键就是资产 ID。按 `kind`、`group` 归集状态。
+有 `frame` 或 `frame_count` 但未声明 `state` 的槽位使用 `default_state = "default"`。
+同状态的 `frame` 从 1 起、共 `frame_count` 帧。`states` 中各状态的 `paths` 和 `slots` 按帧号升序排列，
+逐帧使用该槽的尺寸与锚点。原槽仍可独立引用。
 工坊测得的 `anchor.x` 与背景预览 `position.x` 可能是半整数，归一时对锚点就近取偶，背景
 使用左上锚点，预览摆位不参与演出。若提供 background 则须为空或指向背景槽，draw_order 须逐一覆盖所有槽，frame 不得大于 frame_count。工坊只读元数据包括
 
@@ -58,8 +60,9 @@ ID 非空，不含空白和冒号。引用统一为 `<pack_id>:<asset_id>`。文
 | overlay | `active?` 默认 false，`layout?` 为默认 center_card、split_top、diagram，`tracks?` 默认空数组 |
 | 轨道项 | 非负 `at_ms`、正整数 `duration_ms`、`position?`，`text` 和视觉 `asset` 至少一个。可随资产给出动画 `state` |
 
-每场从默认机关开始。live 逐字段先复原 world、camera、overlay 再应用本拍覆盖。
-其他通道继承上拍机关并应用覆盖。暂停、顿帧和压暗只影响画面，不阻塞明确编排的事件。
+每场从默认机关开始。合并本拍覆写前，live 复原 world、camera、overlay，spotlight 继承 world 和 camera，
+仅复原 overlay。两者均先关闭遮罩、将布局恢复为 center_card 并清空轨道，旧轨道不计入本拍时长。
+overlay 通道继承三组机关，仍须显式开启并提供本拍轨道。暂停、顿帧和压暗只影响画面，不阻塞明确编排的事件。
 未指定状态时，工坊槽先用原状态，原生单图先用公共路径，仅有状态图则取 idle 或按名称排序的首项。
 状态、滤镜、存活、朝向、绑定和坐标延续至下一拍。换场隔离全部实体，保留主音轨和声明延续的循环音效。
 
@@ -69,6 +72,8 @@ ID 非空，不含空白和冒号。引用统一为 `<pack_id>:<asset_id>`。文
 `offset_ms`（默认 0）。每拍自 0 开始。先按依赖计算计划起止，after 从上游**计划结束**计，
 可前向引用。再按开始时间排序，同刻依赖在前，独立事件依声明顺序。
 `interrupts` 仅能指向本拍已开始且仍在说话的上游 say，截短实际结束时间，既定触发时间不重排。
+同拍所有 say 共用一个底部对话框。完成 say 和 cut_in 的打断后，按实际执行顺序检查对白。
+后句可在前句结束的同一毫秒开始。若早于前句实际结束时间，报错定位到后句事件。
 
 | type | 载荷与效果 |
 | --- | --- |
@@ -141,6 +146,7 @@ ID 非空，不含空白和冒号。引用统一为 `<pack_id>:<asset_id>`。文
 | E_INTERRUPT_UNKNOWN | 打断目标不在本拍 |
 | E_INTERRUPT_TYPE | 打断目标不是 say |
 | E_INTERRUPT_ORDER | 打断自己、未来或已结束的对白 |
+| E_DIALOGUE_OVERLAP | 后句开始时，底部对话框中的前句仍未结束 |
 | E_OVERLAY_INACTIVE | 插播通道未显式开启 |
 | E_OVERLAY_EMPTY | 插播通道缺轨道或轨道为空 |
 | E_CUT_IN_CROP | 缺少所需裁切倍率或倍率非法 |

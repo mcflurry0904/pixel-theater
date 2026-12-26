@@ -286,6 +286,8 @@ class _Stage:
     def beat(self, beat, path):
         if beat["channel"] == "live":
             self.effects = deepcopy(_DEFAULTS)
+        elif beat["channel"] != "overlay":
+            self.effects["overlay"] = deepcopy(_DEFAULTS["overlay"])
         for name in self.effects:
             self.effects[name].update(beat.get(name, {}))
         world, camera, overlay = (self.effects[k] for k in ("world", "camera", "overlay"))
