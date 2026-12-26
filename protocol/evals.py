@@ -53,11 +53,37 @@ def _mutations():
     slash = focus + ".events[2]"
     reply = intro + "[4]"
     pick = intro + "[3]"
+    voice = entities + "[1].voice_blip"
+    mix = beats + "[3].events[0]"
+    apu = "$.asset_packs[2].manifest.assets"
     # An added event reports the exact bad subfield, not just the new event's path.
     for code, path, value in (
         ("E_REQUIRED", "$.stage.pixel_snap", _DELETE),
         ("E_ENUM", beats + "[0].channel", "pause"),
         ("E_STRUCTURE", "$.display.unknown", True),
+        ("E_SCANLINES_DISABLED", "$.display.crt_scanlines", True),
+        ("E_RICH_TEXT_UNKNOWN_TAG", reply + ".text", "[flash]啊[/flash]"),
+        ("E_RICH_TEXT_MISMATCH", reply + ".text", "[shake]啊"),
+        ("E_RICH_TEXT_MISMATCH", reply + ".text", "[red][shake]啊[/red][/shake]"),
+        ("E_RICH_TEXT_PAUSE", reply + ".text", "啊[p=0]"),
+        ("E_RICH_TEXT_PAUSE", reply + ".text", "啊[p=3001]"),
+        ("E_RICH_TEXT_PAUSE", reply + ".text", "啊[p=x]"),
+        ("E_AUDIO_SOURCE", apu + ".ping.source_type", "auto"),
+        ("E_AUDIO_FILE_PATH", "$.asset_packs[1].manifest.assets.bounce.path", _DELETE),
+        ("E_SYNTH_SFXR", apu + ".ping.sfxr", _DELETE),
+        ("E_SYNTH_SFXR", apu + ".ping.sfxr.frequency_hz", 0),
+        ("E_SYNTH_SFXR", apu + ".ping.sfxr.decay_ms", 149),
+        ("E_SYNTH_BGM", apu + ".skip.bgm", _DELETE),
+        ("E_SYNTH_BGM", apu + ".skip.bgm.channels[1]", "lead"),
+        ("E_SYNTH_BGM", apu + ".skip.bgm.track_id", " "),
+        ("E_VOICE_BLIP", voice + ".waveform", "unknown"),
+        ("E_VOICE_BLIP", voice + ".emotion_mod", 1),
+        ("E_VOICE_BLIP", voice + ".base_midi", 64),
+        ("E_BGM_MIX", mix + ".gain", 101),
+        ("E_BGM_MIX", mix + ".gain", 50.0),
+        ("E_BGM_MIX", mix + ".mute_channels[1]", "lead"),
+        ("E_BGM_MIX", mix + ".mute_channels[0]", "auto"),
+        ("E_BGM_MIX", mix + ".fade_ms", -1),
         ("E_PIXEL_COORDINATE", intro + "[1].to[1]", 80.5),
         ("E_PIXEL_COORDINATE", focus + ".events[6].amplitude", 1.0),
         ("E_PIXEL_SIZE", "$.stage.logical_canvas[0]", 240.5),
@@ -139,7 +165,15 @@ def _poison(folder, file, code, path, value, expected):
     for pack in data["asset_packs"]:
         pack["manifest"] = "../examples/" + pack["manifest"]
     keys = [int(k) if k.isdecimal() else k for k in re.findall(r"\w+", path)]
-    obj = data
+    root = data
+    if ".manifest.assets." in path:
+        # Edit one field of a private pack copy. Keep both diagnostics rooted
+        # at the cartridge mount, including the original asset and field.
+        pack = data["asset_packs"][keys[1]]
+        root = json.loads((folder / pack["manifest"]).read_text(encoding="utf-8"))
+        pack["manifest"] = "pack.json"
+        keys = keys[3:]
+    obj = root
     for key in keys[:-1]:
         obj = obj[key]
     key = keys[-1]
@@ -150,6 +184,8 @@ def _poison(folder, file, code, path, value, expected):
     else:
         obj[key] = value
 
+    if root is not data:
+        (folder / "pack.json").write_text(json.dumps(root), encoding="utf-8")
     source = folder / "fault.json"
     source.write_text(json.dumps(data), encoding="utf-8")
     api = validator.validate(data, base_dir=folder)
@@ -185,6 +221,26 @@ def _invariants(comedy, adventure):
     spotlight = simulator.compile(variant, _EXAMPLES)["scenes"][0]["beats"][4]
     yield "插播直切特写", (spotlight["initial"]["overlay"] == dict(active=False, layout="center_card", tracks=[])
                            and spotlight["duration_ms"] == 520)
+    yield "分轨复原", (room[3]["final"]["bgm_mix"] == dict(gain=55, mute_channels=["lead", "noise"])
+                       and room[4]["initial"]["bgm_mix"] == dict(gain=100, mute_channels=[])
+                       and room[3]["final"]["bgm"] == room[4]["initial"]["bgm"] == "builtin_apu:skip")
+    yield "合成配方与声纹", (comedy["assets"]["builtin_apu:ping"]["sfxr"]["frequency_hz"] == 880
+                             and comedy["assets"]["builtin_apu:skip"]["bgm"]["track_id"] == "skip"
+                             and focus["entities"]["rook"]["voice_blip"]["emotion_mod"] is True)
+    line = first["reply"]
+    yield "高亮震字", line["rich_text_spans"][3] == dict(type="text", text="脚", color="red", effects=["shake"])
+    yield "气口计时", (line["rich_text_spans"][1] == dict(type="pause", duration_ms=180)
+                       and line["end_ms"] - line["start_ms"] == 800 + 180)
+    events = variant["scenes"][0]["beats"][0]["events"]
+    for n in (25, 26):
+        events[4]["text"] = "[wave][gold]" + "啊" * n + "[/gold][p=1][/wave]"
+        report = validator.validate(variant, _EXAMPLES)
+        warnings = [w["code"] for w in report["warnings"]]
+        yield f"可见字数 {n}", report["ok"] and warnings == ([] if n == 25 else ["W_DIALOGUE_TOO_LONG"])
+    del events[4]["interrupts"]
+    errors = validator.validate(variant, _EXAMPLES)["errors"]
+    yield "未声明抢话", [(e["code"], e["location"]) for e in errors] == [
+        ("E_DIALOGUE_OVERLAP", "$.scenes[0].beats[0].events[4]")]
     yield "负偏移抢话", first["promise"]["end_ms"] == first["reply"]["start_ms"] == 1015
     yield "并行与局部时钟", first["walk"]["start_ms"] == first["promise"]["start_ms"] == room[1]["events"][0]["start_ms"] == 0
     yield "切断主轨", focus["bgm"] == "chip:bounce" and room[1]["final"]["bgm"] is None

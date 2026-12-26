@@ -1,10 +1,10 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "卡带 v0.1",
+  "title": "卡带 v0.1.1",
   "type": "object",
   "required": ["version", "asset_packs", "stage", "scenes"],
   "properties": {
-    "version": {"const": "0.1"},
+    "version": {"enum": ["0.1", "0.1.1"]},
     "asset_packs": {"type": "array", "items": {"$ref": "#/$defs/mount"}, "minItems": 1},
     "stage": {"$ref": "#/$defs/stage"},
     "display": {"$ref": "#/$defs/display"},
@@ -30,7 +30,6 @@
     "display": {
       "type": "object",
       "properties": {
-        "crt_scanlines": {"$ref": "#/$defs/flag", "default": true},
         "contact_shadow": {"$ref": "#/$defs/flag", "default": true}
       },
       "additionalProperties": false
@@ -83,14 +82,34 @@
         "facing": {"$ref": "#/$defs/facing", "default": "right"},
         "filter": {"$ref": "#/$defs/filter"},
         "portrait": {"$ref": "#/$defs/asset"},
-        "voice_blip": {
-          "type": "object",
-          "required": ["asset"],
-          "properties": {"asset": {"$ref": "#/$defs/asset"}, "interval_ms": {"$ref": "#/$defs/ms"}},
-          "additionalProperties": false
-        }
+        "voice_blip": {"$ref": "#/$defs/voice"}
       },
       "additionalProperties": false
+    },
+    "voice": {
+      "type": "object",
+      "if": {"required": ["asset"]},
+      "then": {
+        "properties": {"asset": {"$ref": "#/$defs/asset"}, "interval_ms": {"$ref": "#/$defs/ms"}},
+        "additionalProperties": false
+      },
+      "else": {
+        "required": ["waveform", "attack_ms", "decay_ms"],
+        "properties": {
+          "waveform": {"enum": ["pulse12", "pulse25", "pulse50", "triangle", "noise"]},
+          "base_hz": {"$ref": "#/$defs/positive"},
+          "base_midi": {"type": "integer", "minimum": 0, "maximum": 127},
+          "jitter_cents": {"type": "integer", "minimum": 0, "maximum": 1200, "default": 0},
+          "attack_ms": {"$ref": "#/$defs/ms"},
+          "decay_ms": {"$ref": "#/$defs/positive"},
+          "interval_ms": {"$ref": "#/$defs/ms"},
+          "emotion_mod": {"type": "boolean", "default": false}
+        },
+        "if": {"required": ["base_hz"]},
+        "then": {"not": {"required": ["base_midi"]}},
+        "else": {"required": ["base_midi"]},
+        "additionalProperties": false
+      }
     },
     "world": {
       "type": "object",
@@ -158,6 +177,7 @@
             "say",
             "bgm_play",
             "bgm_stop",
+            "bgm_mix",
             "sfx",
             "cut_in"
           ]
@@ -266,7 +286,10 @@
             "type": {"const": "say"},
             "entity": {"$ref": "#/$defs/id"},
             "speaker_name": {"$ref": "#/$defs/text"},
-            "text": {"$ref": "#/$defs/text"},
+            "text": {
+              "$ref": "#/$defs/text",
+              "description": "对白允许 gold、red、cyan、muted、shake、wave 配对标签及 [p=1] 至 [p=3000]，字面方括号双写。嵌套与可见字数由校验器检查。"
+            },
             "cps": {"$ref": "#/$defs/positive"},
             "portrait_state": {"$ref": "#/$defs/text"},
             "box_style": {"enum": ["normal", "highlight", "shout"]},
@@ -280,6 +303,18 @@
         },
         {
           "properties": {"type": {"const": "bgm_stop"}, "hard_cut": {"$ref": "#/$defs/flag", "default": false}}
+        },
+        {
+          "properties": {
+            "type": {"const": "bgm_mix"},
+            "gain": {"type": "integer", "minimum": 0, "maximum": 100},
+            "mute_channels": {
+              "type": "array", "uniqueItems": true,
+              "items": {"enum": ["lead", "harmony", "bass", "noise"]}
+            },
+            "fade_ms": {"$ref": "#/$defs/ms", "default": 0}
+          },
+          "anyOf": [{"required": ["gain"]}, {"required": ["mute_channels"]}]
         },
         {
           "properties": {

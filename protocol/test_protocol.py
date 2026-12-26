@@ -46,6 +46,45 @@ def cli(*args):
 
 
 class SchedulingTests(unittest.TestCase):
+    def test_nested_styles_restore_across_pauses_and_round_only_once(self):
+        text = ("[red][wave][shake][shake][cyan]甲[/cyan][/shake][p=1]乙[/shake]丙[/wave][/red]"
+                "[p=3000][[p=1]]")
+        line = play(dict(say("a", "hare", 0), text=text, cps=3))["events"][0]
+        self.assertEqual(line["text"], text)
+        self.assertEqual(line["rich_text_spans"], [
+            dict(type="text", text="甲", color="cyan", effects=["shake", "wave"]),
+            dict(type="pause", duration_ms=1),
+            dict(type="text", text="乙", color="red", effects=["shake", "wave"]),
+            dict(type="text", text="丙", color="red", effects=["wave"]),
+            dict(type="pause", duration_ms=3000),
+            dict(type="text", text="[p=1]", color=None, effects=[]),
+        ])
+        self.assertEqual(line["end_ms"], 2667 + 3001)  # Eight visible characters at 3 cps.
+
+    def test_malformed_or_invisible_dialogue_has_a_text_diagnostic(self):
+        for code, cases in (
+            ("E_RICH_TEXT_PAUSE", ("啊[p]", "啊[/p]", "啊[p=01]", "啊[p=１]", "啊[p=-1]",
+                                   "啊[p=1.5]", "啊[p=" + "9" * 5000 + "]")),
+            ("E_RICH_TEXT_MISMATCH", ("啊[", "啊]", "啊[/red]")),
+            ("E_STRUCTURE", ("[p=1]", "[wave]  [/wave]")),
+        ):
+            for text in cases:
+                with self.subTest(text=text[:20]):
+                    cart = single_beat(dict(say("a", "hare", 0), text=text))
+                    errors = validator.validate(cart, EXAMPLES)["errors"]
+                    self.assertEqual([(e["code"], e["location"]) for e in errors],
+                                     [(code, "$.scenes[0].beats[0].events[0].text")])
+
+    def test_pause_occupies_the_box_until_explicitly_interrupted(self):
+        long = dict(say("a", "hare", 0), text="等[p=3000]等")
+        first, second = say("b", "rook", 1300), say("c", "rook", 2300)
+        errors = validator.validate(single_beat(long, first, second), EXAMPLES)["errors"]
+        self.assertEqual([(e["code"], e["location"]) for e in errors],
+                         [("E_DIALOGUE_OVERLAP", f"$.scenes[0].beats[0].events[{i}]") for i in (1, 2)])
+        cue = dict(id="cue", type="bgm_stop", after="a")
+        events = play(long, dict(first, interrupts="a"), second, cue)["events"]
+        self.assertEqual([e["end_ms"] for e in events], [1300, 2300, 3300, 4000])
+
     def test_simultaneous_lines_conflict_in_execution_order(self):
         cart = single_beat(say("a", "hare", 0), say("b", "rook", 0))
         errors = validator.validate(cart, EXAMPLES)["errors"]
@@ -152,7 +191,7 @@ class StageTests(unittest.TestCase):
         del cart["display"], cart["stage"]["dialogue_box"]
         cart["scenes"][0]["beats"][2]["camera"] = {"clamp_to_bounds": False}
         timeline = simulator.compile(cart, EXAMPLES)
-        self.assertEqual(timeline["display"], {"crt_scanlines": True, "contact_shadow": True})
+        self.assertEqual(timeline["display"], {"contact_shadow": True})
         self.assertEqual(timeline["stage"]["dialogue_box"]["layout"], "bottom_dock")
         camera = timeline["scenes"][0]["beats"][2]["initial"]["camera"]
         self.assertEqual(camera, dict(zoom=1, target=None, pan_ms=0, clamp_to_bounds=False))
@@ -218,6 +257,35 @@ class StageTests(unittest.TestCase):
         actor = beat["final"]["entities"]["hare"]
         self.assertEqual(actor["filter"], "none")
         self.assertEqual(actor["position"], [100, 112])
+
+    def test_explicit_live_mix_inherits_until_its_cue_and_fades_in_beat_time(self):
+        cart = example("office_comedy.json")
+        beats = cart["scenes"][0]["beats"]
+        beats[-1]["events"] = [
+            dict(id="fade", type="bgm_mix", at_ms=40, gain=0, fade_ms=120),
+            dict(id="end", type="sfx", asset="builtin_apu:ping", after="fade"),
+        ]
+        beats.append(dict(id="hold", channel="spotlight", camera={"zoom": 2}, events=[]))
+        beats.append(dict(id="reset", channel="live", events=[]))
+        before, change, hold, reset = simulator.compile(cart, EXAMPLES)["scenes"][0]["beats"][-4:]
+        self.assertEqual(change["initial"]["bgm_mix"], before["final"]["bgm_mix"])
+        self.assertEqual(change["duration_ms"], 160)
+        self.assertEqual(change["events"][1]["start_ms"], 160)
+        self.assertEqual(change["final"]["bgm_mix"], dict(gain=0, mute_channels=["lead", "noise"]))
+        self.assertEqual(hold["initial"]["bgm_mix"], change["final"]["bgm_mix"])
+        self.assertEqual(reset["initial"]["bgm_mix"], dict(gain=100, mute_channels=[]))
+        self.assertEqual(reset["initial"]["bgm_offset_ms"], before["final"]["bgm_offset_ms"] + 160)
+
+    def test_partial_mix_and_explicit_unmute(self):
+        beat = play(dict(id="a", type="bgm_mix", gain=45, mute_channels=["bass"], at_ms=0),
+                    dict(id="b", type="bgm_mix", mute_channels=[], after="a"))
+        self.assertEqual(beat["duration_ms"], 0)
+        self.assertEqual(beat["final"]["bgm_mix"], dict(gain=45, mute_channels=[]))
+        self.assertEqual(beat["initial"]["bgm_mix"], dict(gain=100, mute_channels=[]))
+        for fields in (dict(gain=True), dict(fade_ms=1), dict(mute_channels=[{}])):
+            with self.subTest(fields=fields):
+                report = validator.validate(single_beat(dict(id="m", type="bgm_mix", at_ms=0, **fields)), EXAMPLES)
+                self.assertEqual([e["code"] for e in report["errors"]], ["E_BGM_MIX"])
 
     def test_audio_phase_includes_both_transitions(self):
         cart = example("multi_scene_adventure.json")
@@ -291,6 +359,44 @@ class ContractTests(unittest.TestCase):
                 cart["scenes"][0]["beats"][0]["camera"] = {"zoom": value}
                 errors = validator.validate(cart, EXAMPLES)["errors"]
                 self.assertEqual({e["code"] for e in errors}, {"E_PIXEL_COORDINATE", "E_PIXEL_FRACTIONAL_ZOOM"})
+
+    def test_audio_sources_are_exclusive_and_typed(self):
+        pack = example("builtin_apu/manifest.json")
+        pack["assets"]["old"] = example("audio/manifest.json")["assets"]["blip"]
+        pack["assets"]["old"]["source_type"] = "file"
+        self.assertTrue(validator.validate_manifest(pack)["ok"])
+        for key, field, value, code in (
+            ("old", "path", " ", "E_AUDIO_FILE_PATH"),
+            ("old", "sfxr", {}, "E_AUDIO_SOURCE"),
+            ("ping", "kind", "bgm", "E_SYNTH_SFXR"),
+            ("skip", "kind", "sfx", "E_SYNTH_BGM"),
+            ("ping", "path", "both.wav", "E_SYNTH_SFXR"),
+            ("skip", "sfxr", {}, "E_SYNTH_BGM"),
+        ):
+            with self.subTest(key=key, field=field):
+                bad = deepcopy(pack)
+                bad["assets"][key][field] = value
+                errors = validator.validate_manifest(bad)["errors"]
+                self.assertEqual([(e["code"], e["location"]) for e in errors],
+                                 [(code, f"$.assets.{key}.{field}")])
+
+    def test_spawned_voice_pitch_and_reference_checks(self):
+        voice = dict(waveform="pulse12", base_midi=0, attack_ms=0, decay_ms=10)
+        actor = dict(id="a", asset="art:hare", position=[80, 112], voice_blip=voice)
+        spawn = dict(id="join", type="spawn", at_ms=0, entity=actor)
+        self.assertEqual(play(spawn)["final"]["entities"]["a"]["voice_blip"], voice)
+        for bad, code in (
+            (dict(voice, base_midi=128), "E_VOICE_BLIP"),
+            (dict(voice, base_midi=True), "E_VOICE_BLIP"),
+            (dict(voice, jitter_cents=-1), "E_VOICE_BLIP"),
+            (dict(voice, asset="chip:blip"), "E_VOICE_BLIP"),
+            (dict(asset="builtin_apu:missing"), "E_ASSET_UNKNOWN"),
+            (dict(asset="builtin_apu:skip"), "E_SFX_KIND"),
+        ):
+            with self.subTest(voice=bad):
+                actor["voice_blip"] = bad
+                errors = validator.validate(single_beat(spawn), EXAMPLES)["errors"]
+                self.assertEqual({e["code"] for e in errors}, {code})
 
     def test_strict_audio_and_mixed_style_requirements(self):
         pack = example("audio/manifest.json")
@@ -427,9 +533,9 @@ class EvaluationTests(unittest.TestCase):
         self.assertEqual(report["failures"], [])
         counts = report["counts"]
         self.assertEqual(counts["golden"], 3)
-        self.assertGreaterEqual(counts["mutations"], 22)
+        self.assertGreaterEqual(counts["mutations"], 85)
         self.assertEqual(counts["error_codes"], len(validator.ERRORS))
-        self.assertGreaterEqual(counts["invariants"], 6)
+        self.assertGreaterEqual(counts["invariants"], 25)
         self.assertEqual((counts["studio"], counts["hygiene"]), (1, 1))
 
 

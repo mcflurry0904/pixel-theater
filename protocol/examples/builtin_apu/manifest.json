@@ -1,0 +1,14 @@
+{
+  "version": "0.1.1",
+  "pack_id": "builtin_apu",
+  "assets": {
+    "skip": {
+      "kind": "bgm", "source_type": "synth_bgm", "duration_ms": 8000, "loop": true,
+      "bgm": {"track_id": "skip", "channels": ["lead", "harmony", "bass", "noise"]}
+    },
+    "ping": {
+      "kind": "sfx", "source_type": "synth_sfxr", "duration_ms": 150, "loop": false,
+      "sfxr": {"waveform": "triangle", "frequency_hz": 880, "attack_ms": 2, "decay_ms": 148}
+    }
+  }
+}

@@ -10,6 +10,16 @@ ERRORS = {
     "E_REQUIRED": "缺必填字段",
     "E_ENUM": "枚举值或常量错误",
     "E_STRUCTURE": "类型、格式、数量、额外字段或 JSON 非法",
+    "E_SCANLINES_DISABLED": "扫描线已被协议永久禁用，请删除该字段",
+    "E_RICH_TEXT_UNKNOWN_TAG": "未注册的对白标签",
+    "E_RICH_TEXT_MISMATCH": "对白标签未闭合、交叉或方括号未转义",
+    "E_RICH_TEXT_PAUSE": "气口必须为 [p=1] 至 [p=3000] 的十进制整数写法",
+    "E_AUDIO_SOURCE": "音频来源无效或混用不同来源的字段",
+    "E_AUDIO_FILE_PATH": "文件音频必须提供非空路径",
+    "E_SYNTH_SFXR": "合成音效类型或配方无效",
+    "E_SYNTH_BGM": "合成主轨类型或曲目声明无效",
+    "E_VOICE_BLIP": "声纹须指定音效引用或合法的合成参数",
+    "E_BGM_MIX": "混音增益、静音声道或渐变时间无效",
     "E_PIXEL_COORDINATE": "坐标、偏移或振幅非整数",
     "E_PIXEL_SIZE": "尺寸非正整数",
     "E_PIXEL_FRACTIONAL_ZOOM": "缩放非整数或不在 1 至 3",
@@ -59,7 +69,7 @@ ERRORS = {
 }
 
 WARNINGS = {
-    "W_DIALOGUE_TOO_LONG": "单句超过 25 个字符",
+    "W_DIALOGUE_TOO_LONG": "单句超过 25 个可见字符",
     "W_CUT_IN_OVERUSE": "全片切入超过两次",
     "W_SPOTLIGHT_WEAK": "特写压暗等级 0，镜头 1 倍且无聚焦",
     "W_CHARACTER_EDGE": "角色静止位置过于靠边",
@@ -121,13 +131,54 @@ def _read(source, kind, report, path="$"):
             return None
     if not check(source, kind, report, path):
         return None
-    if kind == "manifest" and "slots" in source:
-        _check_slots(source, path, report)
+    if kind == "manifest" and ("slots" in source or "frames" in source):
+        source = _from_slots(source, path, report)
+    elif kind == "manifest":
+        for key, asset in source["assets"].items():
+            if asset.get("source_type") == "synth_sfxr":
+                recipe = asset["sfxr"]
+                if recipe["attack_ms"] + recipe["decay_ms"] > asset["duration_ms"]:
+                    report("E_SYNTH_SFXR", f"{path}.assets.{key}.sfxr.decay_ms", "包络超过音效时长")
     return source if before == len(report.errors) else None
 
 
-def _check_slots(data, path, report):
-    slots = data["slots"]
+def _pair(size):
+    return [size["width"], size["height"]]
+
+
+def _atlas_slots(data, path, report):
+    """The sheet's zero-based cell index is independent of a pose's frame number."""
+    width, height = _pair(data["frame_size"])
+    slots, locations, indices = {}, {}, set()
+    for i, frame in enumerate(data["frames"]):
+        loc = f"{path}.frames[{i}]"
+        key, index = frame["name"], frame["index"]
+        if key in slots:
+            report("E_MANIFEST_INVALID", loc + ".name", "精灵表槽名重复")
+        if index in indices or index >= len(data["frames"]):
+            report("E_MANIFEST_INVALID", loc + ".index", "精灵表索引重复或越界")
+        elif frame["cell_x"] != index * width:
+            report("E_MANIFEST_INVALID", loc + ".cell_x", "单元位置与索引不符")
+        indices.add(index)
+        for field, size in zip(("w", "h"), _pair(frame["logical_size"])):
+            if frame[field] != size:
+                report("E_MANIFEST_INVALID", loc + "." + field, "裁切尺寸与逻辑尺寸不符")
+        if not 0 <= frame["x"] - frame["cell_x"] <= width - frame["w"]:
+            report("E_MANIFEST_INVALID", loc + ".x", "裁切区域超出单元宽度")
+        if frame["y"] + frame["h"] > height:
+            report("E_MANIFEST_INVALID", loc + ".y", "裁切区域超出单元高度")
+        slots[key] = dict(frame, path=data["image"])
+        locations[key] = loc
+    return slots, locations
+
+
+def _from_slots(data, path, report):
+    """Keep each exported slot addressable, including individual animation frames."""
+    if "frames" in data:
+        slots, locations = _atlas_slots(data, path, report)
+    else:
+        slots = data["slots"]
+        locations = {key: f"{path}.slots.{key}" for key in slots}
     bg = data.get("background")
     if bg is not None and slots.get(bg, {}).get("kind") != "background":
         report("E_MANIFEST_INVALID", path + ".background", "背景槽不存在或类型错误")
@@ -135,25 +186,15 @@ def _check_slots(data, path, report):
         order = data["draw_order"]
         if len(order) != len(slots) or set(order) != set(slots):
             report("E_MANIFEST_INVALID", path + ".draw_order", "绘制顺序须逐一覆盖全部槽位")
-    for key, slot in slots.items():
-        if "frame" in slot and "frame_count" in slot and slot["frame"] > slot["frame_count"]:
-            report("E_MANIFEST_INVALID", f"{path}.slots.{key}.frame", "帧号超过总帧数")
-
-
-def _pair(size):
-    return [size["width"], size["height"]]
-
-
-def _from_slots(data):
-    """Keep each exported slot addressable, including individual animation frames."""
-    slots = data["slots"]
     sizes = {tuple(_pair(s["logical_size"])) for s in slots.values() if s["kind"] == "background"}
     grid = data.get("grid_preset", "crisp" if sizes == {(240, 135)} else "retro")
     assets = {}
-    groups = defaultdict(lambda: defaultdict(list))
+    groups = defaultdict(list)
     for key, slot in slots.items():
         kind = slot["kind"]
         entry = {"kind": kind, "path": slot["path"], "logical_size": _pair(slot["logical_size"])}
+        if "frames" in data:
+            entry["crop"] = [slot[k] for k in ("x", "y", "w", "h")]
         anchor = slot.get("anchor")
         if anchor and kind != "background":
             entry["anchor"] = [round(anchor["x"]), anchor["y"]]
@@ -161,19 +202,26 @@ def _from_slots(data):
             state = slot.get("state", "default")
             entry["default_state"] = state
             group = (kind, slot.get("group", key))
-            groups[group][state].append((slot.get("frame", 1), key))
+            groups[group, state].append((slot.get("frame", 1), key))
         assets[key] = entry
-    states = {
-        group: {name: {"paths": [assets[key]["path"] for _, key in sorted(frames)],
-                       "slots": [key for _, key in sorted(frames)]}
-                for name, frames in poses.items()}
-        for group, poses in groups.items()
-    }
+    states = defaultdict(dict)
+    for (group, name), frames in groups.items():
+        keys = []
+        for expected, (number, key) in enumerate(sorted(frames), 1):
+            if number != expected:
+                report("E_MANIFEST_INVALID", locations[key] + ".frame", "帧号应从 1 起连续且不重复")
+            if slots[key].get("frame_count", len(frames)) != len(frames):
+                report("E_MANIFEST_INVALID", locations[key] + ".frame_count", "帧数与同状态槽位数不符")
+            keys.append(key)
+        sequence = dict(slots=keys, paths=[assets[key]["path"] for key in keys])
+        if "fps" in data:
+            sequence["fps"] = data["fps"]
+        states[group][name] = sequence
     for key, slot in slots.items():
         group = (slot["kind"], slot.get("group", key))
         if group in states:
             assets[key]["states"] = states[group]
-    return dict(assets=assets, logical_canvas=_pair(data["canvas_size"]),
+    return dict(pack_id=data["pack_id"], assets=assets, logical_canvas=_pair(data["canvas_size"]),
                 perspective=data["perspective"], palette_id=data["palette_id"], grid_preset=grid)
 
 
@@ -194,8 +242,6 @@ def _mounts(data, base, report):
         if manifest["pack_id"] != pack:
             report("E_PACK_ID", loc + ".pack_id", manifest["pack_id"])
             continue
-        if "slots" in manifest:
-            manifest = _from_slots(manifest)
         if any("logical_size" in item for item in manifest["assets"].values()):
             for field, code in style_codes.items():
                 if manifest[field] != data["stage"][field]:
@@ -203,6 +249,8 @@ def _mounts(data, base, report):
         for key, item in manifest["assets"].items():
             if "logical_size" in item:
                 item.setdefault("anchor", "top_left" if item["kind"] == "background" else "bottom_center")
+            else:
+                item.setdefault("source_type", "file")
             index[f"{pack}:{key}"] = item
     return index
 

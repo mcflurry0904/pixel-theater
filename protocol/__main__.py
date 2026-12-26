@@ -9,7 +9,7 @@ from . import simulator, validator
 
 
 def _arguments(argv):
-    parser = argparse.ArgumentParser(prog="python3 -m protocol", description="卡带协议 v0.1")
+    parser = argparse.ArgumentParser(prog="python3 -m protocol", description="卡带协议 v0.1.1")
     commands = parser.add_subparsers(dest="command", required=True)
     for name, help_text in (
         ("validate", "联合校验卡带与挂载清单"),

@@ -9,7 +9,7 @@ import sys
 import tempfile
 from zipfile import ZipFile
 
-from . import simulator
+from . import simulator, validator
 
 _HERE = Path(__file__).resolve().parent
 _MAX_MANIFEST = 4 * 1024 * 1024
@@ -38,6 +38,8 @@ def _fixture():
     for key, source in sources.items():
         bg = key == "sky"
         size = dict(width=240, height=135) if bg else dict(width=19, height=30)
+        if key == "spark_002":  # Cropping may change the size of a single frame.
+            size = dict(width=17, height=21)
         anchor = dict(x=size["width"] / 2, y=size["height"])
         qa = dict(logical_size=size, anchor=anchor, unique_colors=dict(count=2, all_in_palette=True),
                   semi_transparent_pixels=0, preview_exact_8x=True, mixels_warning=False, passed=True)
@@ -92,7 +94,9 @@ def _check_fields(exporter, data):
         ("slot", slot_keys, ast.literal_eval(assignments["SLOT_FIELDS"]), set().union(*slots)),
     ):
         emitted = required | set(optional)
-        _require(emitted == found == set(defs[name]["properties"]), f"{name} 导出字段与夹具或协议不符")
+        base = defs[name]["$ref"].split("/")[-1]
+        fields = set(defs[base]["properties"]) | set(defs[name]["properties"])
+        _require(emitted == found == fields, f"{name} 导出字段与夹具或协议不符")
     _require(all(slot_keys <= s.keys() for s in slots), "槽位缺少固定导出字段")
     source_keys = set().union(*(s["source"] for s in slots))
     _require(source_keys == set(ast.literal_eval(assignments["SOURCE_FIELDS"])), "来源字段与夹具不符")
@@ -109,11 +113,11 @@ def _exports(studio):
         if path.stat().st_size > 64 * 1024 * 1024:
             continue
         with ZipFile(path) as archive:
-            if "manifest.json" not in archive.namelist():
-                continue
-            info = archive.getinfo("manifest.json")
-            if info.file_size <= _MAX_MANIFEST:
-                yield path, archive.read(info)
+            for name in ("manifest.json", "atlas.json"):
+                if name in archive.namelist():
+                    info = archive.getinfo(name)
+                    if info.file_size <= _MAX_MANIFEST:
+                        yield path, archive.read(info)
 
 
 def _validate_cli(path, label):
@@ -121,6 +125,34 @@ def _validate_cli(path, label):
                             cwd=_HERE.parent, capture_output=True, encoding="utf-8", timeout=20)
     _require(result.returncode == 0 and json.loads(result.stdout)["ok"] is True,
              f"{label} 未通过清单校验 {(result.stdout or result.stderr)[:400]}")
+
+
+def _check_atlas(path, data, cartridge):
+    # Mirror the horizontal sheet exporter. Its cell order here is the reverse
+    # of the animation order, and the two unnamed frames have different sizes.
+    atlas = dict(data, image="spritesheet.png", image_sha256="a" * 64,
+                 frame_size=dict(width=240, height=135), fps=8, frames=[])
+    for i, (key, slot) in enumerate(reversed(atlas.pop("slots").items())):
+        w, h = (slot["logical_size"][field] for field in ("width", "height"))
+        frame = dict(slot, index=i, name=key, cell_x=i * 240, cell_y=0,
+                     x=i * 240 + (240 - w) // 2, y=135 - h, w=w, h=h)
+        del frame["path"]
+        atlas["frames"].append(frame)
+    path = path.with_name("atlas.json")
+    cartridge = dict(cartridge, asset_packs=[dict(pack_id=data["pack_id"], manifest=path.name)])
+    path.write_text(json.dumps(atlas), encoding="utf-8")
+    _validate_cli(path, "精灵表")
+    assets = simulator.compile(cartridge, path.parent)["assets"]
+    spark = assets[f"{data['pack_id']}:spark_002"]
+    _require(spark["crop"] == [111, 114, 17, 21] and spark["logical_size"] == [17, 21], "精灵表裁切错误")
+    _require(spark["states"][spark["default_state"]] == dict(
+        slots=["spark_001", "spark_002"], paths=[atlas["image"]] * 2, fps=8), "精灵表帧序或帧率错误")
+    for field, value in (("w", 18), ("x", 230), ("cell_y", 1), ("index", len(atlas["frames"])),
+                         ("frame", 1), ("frame", 3), ("frame_count", 1)):
+        bad = dict(atlas, frames=[dict(atlas["frames"][0], **{field: value}), *atlas["frames"][1:]])
+        issues = validator.validate_manifest(bad)["errors"]
+        _require(any(e["code"] == "E_MANIFEST_INVALID" and e["location"] == f"$.frames[0].{field}"
+                     for e in issues), f"精灵表未拦截 {field}")
 
 
 def _check_mount(path, data):
@@ -159,6 +191,7 @@ def _check_mount(path, data):
     compiled = timeline["scenes"][0]["beats"][0]
     states = [compiled[key]["entities"]["a"]["state"] for key in ("initial", "final")]
     _require(states == ["idle", "wave"], "槽位默认状态或切换错误")
+    _check_atlas(path, data, cartridge)
 
 
 def check_studio() -> str:
@@ -166,7 +199,7 @@ def check_studio() -> str:
     studio = _HERE.parent / "studio"
     exporter = studio / "gacha_web/export.py"
     data = _fixture()
-    checks = ["映射夹具", "旧包挂载"]
+    checks = ["映射夹具", "旧包挂载", "精灵表与帧校验"]
     with tempfile.TemporaryDirectory(dir=_HERE) as work:
         path = Path(work) / "manifest.json"
         path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")

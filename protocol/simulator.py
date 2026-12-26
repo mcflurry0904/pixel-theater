@@ -7,6 +7,7 @@ from fractions import Fraction
 from ._timing import schedule
 from .validator import ValidationError, _process
 
+_DEFAULT_MIX = {"gain": 100, "mute_channels": []}
 _DEFAULTS = {
     "world": {"paused": False, "dim_mode": "none", "dim_level": 0},
     "camera": {"zoom": 1, "target": None, "pan_ms": 0, "clamp_to_bounds": True},
@@ -113,8 +114,9 @@ class _Stage:
         self.state(raw["asset"], raw.get("state"), path + ".state")
         if "portrait" in raw:
             self.asset(raw["portrait"], path + ".portrait")
-        if "voice_blip" in raw:
-            self.asset(raw["voice_blip"]["asset"], path + ".voice_blip.asset", "sfx")
+        voice = raw.get("voice_blip", {})
+        if "asset" in voice:
+            self.asset(voice["asset"], path + ".voice_blip.asset", "sfx")
         default_state = asset.get("default_state")
         if "path" not in asset and asset.get("states"):
             default_state = "idle" if "idle" in asset["states"] else min(asset["states"])
@@ -201,6 +203,11 @@ class _Stage:
 
     def audio(self, event, path):
         kind = event["type"]
+        if kind == "bgm_mix":
+            for field in ("gain", "mute_channels"):
+                if field in event:
+                    self.bgm_mix[field] = event[field]
+            return
         if kind == "bgm_stop":
             self.bgm, self.bgm_offset = None, 0
             return
@@ -216,7 +223,7 @@ class _Stage:
 
     def apply(self, event, path):
         kind = event["type"]
-        if kind in ("bgm_play", "bgm_stop", "sfx"):
+        if kind in ("bgm_play", "bgm_stop", "bgm_mix", "sfx"):
             self.audio(event, path)
             return
         if kind == "spawn":
@@ -259,8 +266,6 @@ class _Stage:
         elif kind == "set_filter":
             actor["filter"] = event["filter"]
         elif kind == "say":
-            if len(event["text"]) > 25:
-                self.report("W_DIALOGUE_TOO_LONG", path + ".text")
             self.state(actor.get("portrait"), event.get("portrait_state"), path + ".portrait_state")
         elif kind == "move":
             self.place(actor, event["to"], path + ".to", move=True)
@@ -281,11 +286,14 @@ class _Stage:
 
     def snapshot(self):
         return deepcopy(dict(entities=self.entities, bgm=self.bgm, bgm_offset_ms=self.bgm_offset,
-                             looping_sfx=self.loops, **self.effects))
+                             bgm_mix=self.bgm_mix, looping_sfx=self.loops, **self.effects))
 
     def beat(self, beat, path):
         if beat["channel"] == "live":
             self.effects = deepcopy(_DEFAULTS)
+            # An explicit mix takes effect at its scheduled time, never at beat entry.
+            if not any(e["type"] == "bgm_mix" for e in beat["events"]):
+                self.bgm_mix = deepcopy(_DEFAULT_MIX)
         elif beat["channel"] != "overlay":
             self.effects["overlay"] = deepcopy(_DEFAULTS["overlay"])
         for name in self.effects:
@@ -330,6 +338,7 @@ class _Stage:
     def scene(self, scene, path):
         self.entities, self.dead, self.moves = {}, set(), {}
         self.effects = deepcopy(_DEFAULTS)
+        self.bgm_mix = deepcopy(_DEFAULT_MIX)
         self.loops = {key: s for key, s in self.loops.items() if s["persist_across_scenes"]}
         self.asset(scene["background"], path + ".background", "background")
         self.audio_time(scene.get("transition_in", {}).get("duration_ms", 0))
@@ -350,7 +359,7 @@ class _Stage:
 def _simulate(data, assets, report):
     stage = deepcopy(data["stage"])
     stage["dialogue_box"] = {"layout": "bottom_dock", **stage.get("dialogue_box", {})}
-    display = {"crt_scanlines": True, "contact_shadow": True, **data.get("display", {})}
+    display = {"contact_shadow": True, **data.get("display", {})}
     player = _Stage(stage, assets, report)
     scenes, seen = [], set()
     for i, scene in enumerate(data["scenes"]):
