@@ -1,0 +1,22 @@
+{
+  "version": "0.1",
+  "asset_packs": [{"pack_id": "art", "manifest": "visual/manifest.json"}],
+  "stage": {"grid_preset": "crisp", "logical_canvas": [240, 135], "perspective": "side_view", "pixel_snap": true},
+  "scenes": [{
+    "id": "echo", "background": "art:shore",
+    "entities": [{"id": "caller", "asset": "art:hare", "position": [2, 104]}],
+    "beats": [{
+      "id": "1.1", "channel": "spotlight",
+      "events": [
+        {"id": "story", "type": "say", "entity": "caller", "at_ms": 0, "cps": 9, "box_style": "normal",
+         "text": "我听说只要向山谷喊上三遍，回声就会把藏在云里的月亮叫醒。"},
+        {"id": "one", "type": "cut_in", "entity": "caller", "crop_scale": 2, "shout_text": "月亮！",
+         "slash_angle": 20, "palette_accent": "#deeaff", "duration_ms": 400, "hitstop_ms": 60, "after": "story"},
+        {"id": "two", "type": "cut_in", "entity": "caller", "portrait_asset": "art:portrait", "shout_text": "月亮！",
+         "slash_angle": -20, "palette_accent": "#a4d4ff", "duration_ms": 400, "hitstop_ms": 60, "after": "one"},
+        {"id": "three", "type": "cut_in", "entity": "caller", "crop_scale": 3, "shout_text": "醒醒！",
+         "slash_angle": 15, "palette_accent": "#ffce42", "duration_ms": 500, "hitstop_ms": 80, "after": "two"}
+      ]
+    }]
+  }]
+}

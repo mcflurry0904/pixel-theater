@@ -1,0 +1,75 @@
+{
+  "version": "0.1",
+  "asset_packs": [
+    {"pack_id": "art", "manifest": "visual/manifest.json"},
+    {"pack_id": "chip", "manifest": "audio/manifest.json"}
+  ],
+  "stage": {
+    "grid_preset": "crisp", "logical_canvas": [240, 135], "perspective": "side_view", "pixel_snap": true,
+    "dialogue_box": {"layout": "bottom_dock", "border_preset": "double", "font_preset": "pixel_8"}
+  },
+  "display": {"crt_scanlines": true, "contact_shadow": true},
+  "scenes": [{
+    "id": "room", "background": "art:room",
+    "transition_in": {"type": "cut"}, "transition_out": {"type": "pixel_curtain", "duration_ms": 320},
+    "entities": [
+      {"id": "hare", "asset": "art:hare", "state": "idle", "position": [40, 112],
+       "voice_blip": {"asset": "chip:blip", "interval_ms": 75}, "portrait": "art:portrait"},
+      {"id": "rook", "asset": "art:rook", "state": "idle", "position": [180, 112], "facing": "left"},
+      {"id": "table", "asset": "art:table", "state": "upright", "position": [120, 112]}
+    ],
+    "beats": [
+      {
+        "id": "1.1", "channel": "live",
+        "events": [
+          {"id": "music", "type": "bgm_play", "asset": "chip:bounce", "at_ms": 0},
+          {"id": "walk", "type": "move", "entity": "hare", "to": [74, 112], "duration_ms": 400, "at_ms": 0},
+          {"id": "promise", "type": "say", "entity": "hare", "speaker_name": "小白", "at_ms": 0,
+           "text": "这张桌子，绝对翻不了。", "cps": 8, "portrait_state": "smile", "box_style": "normal"},
+          {"id": "doubt", "type": "emote", "entity": "rook", "symbol": "?", "duration_ms": 300, "after": "walk"},
+          {"id": "reply", "type": "say", "entity": "rook", "text": "你压着我的脚了！", "cps": 10, "box_style": "shout",
+           "after": "promise", "offset_ms": -360, "interrupts": "promise"}
+        ]
+      },
+      {
+        "id": "1.2", "channel": "spotlight",
+        "world": {"paused": true, "dim_mode": "dither", "dim_level": 2},
+        "camera": {"target": "hare", "zoom": 2, "pan_ms": 120},
+        "events": [
+          {"id": "silence", "type": "bgm_stop", "at_ms": 0, "hard_cut": true},
+          {"id": "tremble", "type": "jitter", "entity": "hare", "amplitude": 2, "at_ms": 0, "duration_ms": 180},
+          {"id": "slash", "type": "cut_in", "entity": "hare", "crop_scale": 3, "shout_text": "抬脚！",
+           "slash_angle": -24, "palette_accent": "#ffce42", "duration_ms": 600, "hitstop_ms": 80, "after": "tremble"},
+          {"id": "flip", "type": "set_state", "entity": "table", "state": "flipped", "after": "slash"},
+          {"id": "crash", "type": "sfx", "asset": "chip:crash", "after": "flip"},
+          {"id": "freeze", "type": "hitstop", "duration_ms": 90, "after": "flip"},
+          {"id": "shake", "type": "camera_shake", "amplitude": 2, "duration_ms": 220, "after": "freeze"},
+          {"id": "pale", "type": "set_filter", "entity": "rook", "filter": "grayscale", "after": "flip"}
+        ]
+      },
+      {
+        "id": "1.3", "channel": "live",
+        "events": [
+          {"id": "gasp", "type": "set_state", "entity": "rook", "state": "gasp", "at_ms": 0},
+          {"id": "pause", "type": "emote", "entity": "hare", "symbol": "ellipsis", "at_ms": 50, "duration_ms": 420},
+          {"id": "aside", "type": "say", "entity": "rook", "text": "我说的是你的脚。", "cps": 6, "box_style": "highlight", "after": "pause"}
+        ]
+      },
+      {
+        "id": "1.4", "channel": "overlay",
+        "overlay": {"active": true, "layout": "center_card", "tracks": [
+          {"asset": "art:card", "state": "turn", "position": [76, 32], "at_ms": 0, "duration_ms": 1200},
+          {"text": "回放 · 是谁踩了谁？", "at_ms": 360, "duration_ms": 840}
+        ]},
+        "events": [{"id": "ping", "type": "sfx", "asset": "chip:bell", "at_ms": 360}]
+      },
+      {
+        "id": "1.5", "channel": "live",
+        "events": [
+          {"id": "color", "type": "set_filter", "entity": "rook", "filter": "none", "at_ms": 0},
+          {"id": "oops", "type": "emote", "entity": "hare", "symbol": "啊呀", "duration_ms": 520, "after": "color"}
+        ]
+      }
+    ]
+  }]
+}

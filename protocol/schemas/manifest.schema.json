@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "资产清单 v0.1",
+  "type": "object",
+  "if": {"required": ["slots"]},
+  "then": {"$ref": "#/$defs/export"},
+  "else": {"$ref": "#/$defs/native"},
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[^\\s:]+$"},
+    "text": {"type": "string", "pattern": "\\S"},
+    "palette": {"type": "string", "pattern": "^(?:custom_[a-fA-F0-9]+|(?!custom_)[^\\s:]+)$"},
+    "positive": {"type": "integer", "minimum": 1},
+    "size": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"$ref": "#/$defs/positive"}
+    },
+    "visualKind": {
+      "enum": ["background", "character", "prop", "vfx", "overlay", "icon", "ui", "tile"]
+    },
+    "audioKind": {"enum": ["bgm", "sfx"]},
+    "native": {
+      "type": "object",
+      "required": ["version", "pack_id", "assets"],
+      "properties": {
+        "version": {"const": "0.1"},
+        "pack_id": {"$ref": "#/$defs/id"},
+        "grid_preset": {"$ref": "#/$defs/id"},
+        "logical_canvas": {"$ref": "#/$defs/size"},
+        "perspective": {"$ref": "#/$defs/id"},
+        "palette_id": {"$ref": "#/$defs/palette"},
+        "assets": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {
+            "if": {"properties": {"kind": {"$ref": "#/$defs/audioKind"}}},
+            "then": {"$ref": "#/$defs/audio"},
+            "else": {"$ref": "#/$defs/visual"}
+          }
+        }
+      },
+      "additionalProperties": false,
+      "if": {
+        "properties": {
+          "assets": {"additionalProperties": {"properties": {"kind": {"$ref": "#/$defs/audioKind"}}}}
+        }
+      },
+      "else": {"required": ["grid_preset", "logical_canvas", "perspective", "palette_id"]}
+    },
+    "audio": {
+      "type": "object",
+      "required": ["kind", "path", "duration_ms", "loop"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/audioKind"},
+        "path": {"$ref": "#/$defs/text"},
+        "duration_ms": {"$ref": "#/$defs/positive"},
+        "loop": {"type": "boolean"}
+      },
+      "additionalProperties": false
+    },
+    "visual": {
+      "type": "object",
+      "required": ["kind", "logical_size"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/visualKind"},
+        "path": {"$ref": "#/$defs/text"},
+        "logical_size": {"$ref": "#/$defs/size"},
+        "anchor": {
+          "description": "背景默认 top_left，其余默认 bottom_center。自定义锚点相对单帧左上角。",
+          "anyOf": [
+            {"enum": ["top_left", "bottom_center"]},
+            {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "integer"}}
+          ]
+        },
+        "states": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/text"},
+          "additionalProperties": {"$ref": "#/$defs/state"}
+        }
+      },
+      "additionalProperties": false,
+      "if": {"required": ["path"]},
+      "else": {
+        "required": ["states"],
+        "properties": {"states": {"additionalProperties": {"required": ["path"]}}}
+      }
+    },
+    "state": {
+      "description": "状态路径优先于资产路径。单行横向精灵表按 logical_size 等分，帧索引从左至右自 0 计。",
+      "type": "object",
+      "anyOf": [{"required": ["path"]}, {"required": ["frames"]}],
+      "properties": {
+        "path": {"$ref": "#/$defs/text"},
+        "frames": {
+          "type": "array", "minItems": 1, "default": [0],
+          "items": {"type": "integer", "minimum": 0}
+        },
+        "frame_ms": {"$ref": "#/$defs/positive", "default": 100}
+      },
+      "additionalProperties": false
+    },
+    "export": {
+      "description": "工坊视觉清单。旧包未声明 grid_preset 时，所有背景尺寸的集合恰为 240×135 单一尺寸用 crisp，其余用 retro。",
+      "type": "object",
+      "required": ["pack_id", "canvas_size", "perspective", "palette_id", "slots"],
+      "properties": {
+        "pack_id": {"$ref": "#/$defs/id"},
+        "run_id": {"$ref": "#/$defs/id"},
+        "prompt": {"type": "string"},
+        "style": {"type": "string"},
+        "perspective": {"$ref": "#/$defs/id"},
+        "palette": {"type": "string"},
+        "palette_id": {"$ref": "#/$defs/palette"},
+        "palette_colors": {"type": "array"},
+        "palette_path": {"$ref": "#/$defs/text"},
+        "position_space": {"type": "string"},
+        "canvas_size": {"$ref": "#/$defs/exportSize"},
+        "background": {"anyOf": [{"$ref": "#/$defs/id"}, {"type": "null"}]},
+        "draw_order": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "slots": {
+          "type": "object", "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/id"},
+          "additionalProperties": {"$ref": "#/$defs/slot"}
+        },
+        "order_version": {"$ref": "#/$defs/positive"},
+        "grid_preset": {"$ref": "#/$defs/id"},
+        "style_pack": {"type": "object"},
+        "art_direction": {"type": "string"},
+        "scene_context": {"type": "string"}
+      },
+      "additionalProperties": false
+    },
+    "exportSize": {
+      "type": "object",
+      "required": ["width", "height"],
+      "properties": {"width": {"$ref": "#/$defs/positive"}, "height": {"$ref": "#/$defs/positive"}},
+      "additionalProperties": false
+    },
+    "exportPoint": {
+      "description": "仅工坊元数据可含半像素横向中心，进入逻辑画布前吸附到整数。",
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": {"x": {"type": "number", "multipleOf": 0.5}, "y": {"type": "integer"}},
+      "additionalProperties": false
+    },
+    "slot": {
+      "type": "object",
+      "required": ["kind", "path", "logical_size"],
+      "properties": {
+        "kind": {"$ref": "#/$defs/visualKind"},
+        "path": {"$ref": "#/$defs/text"},
+        "logical_size": {"$ref": "#/$defs/exportSize"},
+        "anchor": {"anyOf": [{"$ref": "#/$defs/exportPoint"}, {"type": "null"}]},
+        "position": {"$ref": "#/$defs/exportPoint"},
+        "label": {"type": "string"},
+        "description": {"type": "string"},
+        "group": {"$ref": "#/$defs/text"},
+        "state": {"$ref": "#/$defs/text"},
+        "frame": {"$ref": "#/$defs/positive"},
+        "frame_count": {"$ref": "#/$defs/positive"},
+        "appearance": {"type": "string"},
+        "summary": {"type": "string"},
+        "require_cutout": {"type": "boolean"},
+        "keep_main_component": {"type": "boolean"},
+        "segment": {"type": "boolean"},
+        "sha256": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"},
+        "source": {"type": "object"},
+        "qa": {"type": "object"}
+      },
+      "additionalProperties": false
+    }
+  }
+}

@@ -1,0 +1,69 @@
+{
+  "version": "0.1",
+  "asset_packs": [
+    {"pack_id": "art", "manifest": "visual/manifest.json"},
+    {"pack_id": "chip", "manifest": "audio/manifest.json"}
+  ],
+  "stage": {
+    "grid_preset": "crisp", "logical_canvas": [240, 135], "perspective": "side_view", "pixel_snap": true,
+    "dialogue_box": {"layout": "bottom_overlay_safe", "safe_height": 24}
+  },
+  "scenes": [
+    {
+      "id": "bridge", "background": "art:bridge",
+      "transition_in": {"type": "stepped_fade", "duration_ms": 360},
+      "transition_out": {"type": "iris_wipe", "duration_ms": 240},
+      "entities": [
+        {"id": "scout", "asset": "art:hare", "position": [48, 100], "facing": "left", "state": "idle"},
+        {"id": "lamp", "asset": "art:lamp", "position": [56, 100]},
+        {"id": "guide", "asset": "art:rook", "position": [196, 100], "state": "idle", "facing": "right"}
+      ],
+      "beats": [
+        {
+          "id": "1.1", "channel": "live",
+          "events": [
+            {"id": "night", "type": "bgm_play", "asset": "chip:night", "at_ms": 0},
+            {"id": "gust", "type": "sfx", "asset": "chip:wind", "loop": true, "at_ms": 0},
+            {"id": "chime", "type": "sfx", "asset": "chip:bell", "loop": true, "persist_across_scenes": true, "at_ms": 0},
+            {"id": "pick", "type": "attach", "entity": "lamp", "host": "scout", "offset": [9, -12], "at_ms": 0},
+            {"id": "cross", "type": "move", "entity": "scout", "to": [132, 100], "facing_mode": "auto", "duration_ms": 880, "after": "pick"},
+            {"id": "look", "type": "face", "entity": "guide", "facing": "target:scout", "after": "cross"}
+          ]
+        },
+        {
+          "id": "1.2", "channel": "live",
+          "events": [
+            {"id": "spark", "type": "spawn", "entity": {"id": "spark", "asset": "art:spark", "position": [118, 80]}, "at_ms": 0},
+            {"id": "back", "type": "move", "entity": "scout", "to": [82, 100], "duration_ms": 500, "at_ms": 80},
+            {"id": "fade", "type": "despawn", "entity": "spark", "after": "back"},
+            {"id": "lost", "type": "emote", "entity": "scout", "symbol": "sweat", "duration_ms": 300, "after": "fade"}
+          ]
+        },
+        {
+          "id": "1.3", "channel": "live",
+          "events": [
+            {"id": "drop", "type": "detach", "entity": "lamp", "at_ms": 0},
+            {"id": "turn", "type": "face", "entity": "scout", "facing": "target:guide", "after": "drop"},
+            {"id": "leave", "type": "move", "entity": "scout", "to": [160, 100], "facing_mode": "keep", "duration_ms": 640, "after": "turn"},
+            {"id": "dawn", "type": "bgm_play", "asset": "chip:bounce", "after": "leave"}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "shore", "background": "art:shore",
+      "transition_in": {"type": "intertitle", "text": "天亮以前，灯已到岸。", "duration_ms": 920},
+      "entities": [{"id": "lamp", "asset": "art:lamp", "position": [190, 94]}],
+      "beats": [
+        {
+          "id": "2.1", "channel": "live",
+          "events": [
+            {"id": "arrive", "type": "spawn", "entity": {"id": "scout", "asset": "art:hare", "position": [54, 102]}, "at_ms": 0},
+            {"id": "surprise", "type": "emote", "entity": "scout", "symbol": "!", "duration_ms": 400, "after": "arrive"},
+            {"id": "call", "type": "say", "entity": "scout", "text": "怎么又是你？", "cps": 7, "box_style": "normal", "after": "surprise"}
+          ]
+        }
+      ]
+    }
+  ]
+}

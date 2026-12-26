@@ -1,0 +1,38 @@
+{
+  "version": "0.1",
+  "pack_id": "art",
+  "grid_preset": "crisp",
+  "logical_canvas": [240, 135],
+  "perspective": "side_view",
+  "palette_id": "custom_af4201cc",
+  "assets": {
+    "room": {"kind": "background", "path": "room.png", "logical_size": [240, 135]},
+    "bridge": {"kind": "background", "path": "bridge.png", "logical_size": [240, 135]},
+    "shore": {"kind": "background", "path": "shore.png", "logical_size": [240, 135]},
+    "hare": {
+      "kind": "character", "logical_size": [32, 40], "anchor": "bottom_center",
+      "path": "hare.png",
+      "states": {"idle": {"frames": [0]}, "blink": {"frames": [0, 1, 0], "frame_ms": 90}}
+    },
+    "rook": {
+      "kind": "character", "logical_size": [32, 38],
+      "states": {"idle": {"path": "rook.png"}, "gasp": {"path": "rook_gasp.png"}}
+    },
+    "portrait": {
+      "kind": "ui", "logical_size": [32, 32], "path": "portrait.png",
+      "states": {"smile": {"frames": [0]}, "glare": {"frames": [1]}}
+    },
+    "table": {
+      "kind": "prop", "logical_size": [54, 32],
+      "states": {"upright": {"path": "table.png"}, "flipped": {"path": "flipped.png"}}
+    },
+    "lamp": {"kind": "prop", "path": "lamp.png", "logical_size": [10, 16], "anchor": [5, 16]},
+    "spark": {"kind": "vfx", "path": "spark.png", "logical_size": [6, 6]},
+    "card": {
+      "kind": "overlay", "path": "card.png", "logical_size": [88, 64], "anchor": "top_left",
+      "states": {"turn": {"frames": [0, 1, 2], "frame_ms": 120}}
+    },
+    "star": {"kind": "icon", "path": "star.png", "logical_size": [8, 8]},
+    "stone": {"kind": "tile", "path": "stone.png", "logical_size": [16, 16]}
+  }
+}

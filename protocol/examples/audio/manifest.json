@@ -1,0 +1,12 @@
+{
+  "version": "0.1",
+  "pack_id": "chip",
+  "assets": {
+    "bounce": {"kind": "bgm", "path": "8bit/bounce.wav", "duration_ms": 16000, "loop": true},
+    "night": {"kind": "bgm", "path": "8bit/night.wav", "duration_ms": 12000, "loop": true},
+    "blip": {"kind": "sfx", "path": "8bit/blip.wav", "duration_ms": 45, "loop": false},
+    "crash": {"kind": "sfx", "path": "8bit/crash.wav", "duration_ms": 380, "loop": false},
+    "wind": {"kind": "sfx", "path": "8bit/wind.wav", "duration_ms": 1300, "loop": true},
+    "bell": {"kind": "sfx", "path": "8bit/bell.wav", "duration_ms": 900, "loop": false}
+  }
+}

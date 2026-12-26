@@ -1,0 +1,349 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "卡带 v0.1",
+  "type": "object",
+  "required": ["version", "asset_packs", "stage", "scenes"],
+  "properties": {
+    "version": {"const": "0.1"},
+    "asset_packs": {"type": "array", "items": {"$ref": "#/$defs/mount"}, "minItems": 1},
+    "stage": {"$ref": "#/$defs/stage"},
+    "display": {"$ref": "#/$defs/display"},
+    "scenes": {"type": "array", "items": {"$ref": "#/$defs/scene"}, "minItems": 1}
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "id": {"type": "string", "pattern": "^[^:\\s]+$"},
+    "asset": {"type": "string", "pattern": "^[^:\\s]+:[^:\\s]+$"},
+    "text": {"type": "string", "pattern": "\\S"},
+    "ms": {"type": "integer", "minimum": 0},
+    "positive": {"type": "integer", "minimum": 1},
+    "flag": {"type": "boolean"},
+    "point": {"type": "array", "items": {"type": "integer"}, "minItems": 2, "maxItems": 2},
+    "facing": {"enum": ["left", "right"]},
+    "filter": {"enum": ["none", "grayscale", "flash_white", "silhouette"], "default": "none"},
+    "mount": {
+      "type": "object",
+      "required": ["pack_id", "manifest"],
+      "properties": {"pack_id": {"$ref": "#/$defs/id"}, "manifest": {"$ref": "#/$defs/text"}},
+      "additionalProperties": false
+    },
+    "display": {
+      "type": "object",
+      "properties": {
+        "crt_scanlines": {"$ref": "#/$defs/flag", "default": true},
+        "contact_shadow": {"$ref": "#/$defs/flag", "default": true}
+      },
+      "additionalProperties": false
+    },
+    "dialogue": {
+      "type": "object",
+      "properties": {
+        "layout": {"enum": ["bottom_dock", "bottom_overlay_safe"], "default": "bottom_dock"},
+        "safe_height": {"$ref": "#/$defs/positive"},
+        "border_preset": {"$ref": "#/$defs/text"},
+        "font_preset": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false,
+      "if": {"required": ["layout"], "properties": {"layout": {"const": "bottom_overlay_safe"}}},
+      "then": {"required": ["safe_height"]}
+    },
+    "stage": {
+      "type": "object",
+      "required": ["grid_preset", "logical_canvas", "perspective", "pixel_snap"],
+      "properties": {
+        "grid_preset": {"$ref": "#/$defs/id"},
+        "logical_canvas": {"type": "array", "items": {"$ref": "#/$defs/positive"}, "minItems": 2, "maxItems": 2},
+        "perspective": {"$ref": "#/$defs/id"},
+        "pixel_snap": {"const": true},
+        "dialogue_box": {"$ref": "#/$defs/dialogue"}
+      },
+      "additionalProperties": false
+    },
+    "transition": {
+      "type": "object",
+      "required": ["type"],
+      "properties": {
+        "type": {"enum": ["cut", "stepped_fade", "iris_wipe", "pixel_curtain", "intertitle"]},
+        "duration_ms": {"$ref": "#/$defs/ms"},
+        "text": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"type": {"const": "intertitle"}}},
+      "then": {"required": ["text", "duration_ms"]}
+    },
+    "entity": {
+      "type": "object",
+      "required": ["id", "asset", "position"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "asset": {"$ref": "#/$defs/asset"},
+        "position": {"$ref": "#/$defs/point"},
+        "scale": false,
+        "state": {"$ref": "#/$defs/text"},
+        "facing": {"$ref": "#/$defs/facing", "default": "right"},
+        "filter": {"$ref": "#/$defs/filter"},
+        "portrait": {"$ref": "#/$defs/asset"},
+        "voice_blip": {
+          "type": "object",
+          "required": ["asset"],
+          "properties": {"asset": {"$ref": "#/$defs/asset"}, "interval_ms": {"$ref": "#/$defs/ms"}},
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "world": {
+      "type": "object",
+      "properties": {
+        "paused": {"$ref": "#/$defs/flag", "default": false},
+        "dim_mode": {"enum": ["none", "stepped", "dither"], "default": "none"},
+        "dim_level": {"type": "integer", "enum": [0, 1, 2, 3], "default": 0}
+      },
+      "additionalProperties": false
+    },
+    "camera": {
+      "type": "object",
+      "properties": {
+        "zoom": {"type": "integer", "enum": [1, 2, 3], "default": 1},
+        "target": {"anyOf": [{"$ref": "#/$defs/id"}, {"$ref": "#/$defs/point"}]},
+        "pan_ms": {"$ref": "#/$defs/ms", "default": 0},
+        "clamp_to_bounds": {"$ref": "#/$defs/flag", "default": true}
+      },
+      "additionalProperties": false
+    },
+    "track": {
+      "type": "object",
+      "required": ["at_ms", "duration_ms"],
+      "properties": {
+        "at_ms": {"$ref": "#/$defs/ms"},
+        "duration_ms": {"$ref": "#/$defs/positive"},
+        "asset": {"$ref": "#/$defs/asset"},
+        "state": {"$ref": "#/$defs/text"},
+        "position": {"$ref": "#/$defs/point"},
+        "text": {"$ref": "#/$defs/text"}
+      },
+      "additionalProperties": false,
+      "anyOf": [{"required": ["text"]}, {"required": ["asset"]}],
+      "if": {"required": ["state"]},
+      "then": {"required": ["asset"]}
+    },
+    "overlay": {
+      "type": "object",
+      "properties": {
+        "active": {"$ref": "#/$defs/flag", "default": false},
+        "layout": {"enum": ["center_card", "split_top", "diagram"], "default": "center_card"},
+        "tracks": {"type": "array", "items": {"$ref": "#/$defs/track"}, "minItems": 0}
+      },
+      "additionalProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": ["id", "type"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "type": {
+          "enum": [
+            "move",
+            "set_state",
+            "face",
+            "spawn",
+            "despawn",
+            "attach",
+            "detach",
+            "jitter",
+            "hitstop",
+            "emote",
+            "set_filter",
+            "camera_shake",
+            "say",
+            "bgm_play",
+            "bgm_stop",
+            "sfx",
+            "cut_in"
+          ]
+        },
+        "at_ms": {"$ref": "#/$defs/ms"},
+        "after": {"$ref": "#/$defs/id"},
+        "offset_ms": {"type": "integer", "default": 0}
+      },
+      "if": {"required": ["after"]},
+      "then": {"not": {"required": ["at_ms"]}},
+      "else": {"required": ["at_ms"], "not": {"required": ["offset_ms"]}},
+      "oneOf": [
+        {
+          "properties": {
+            "type": {"const": "move"},
+            "entity": {"$ref": "#/$defs/id"},
+            "to": {"$ref": "#/$defs/point"},
+            "duration_ms": {"$ref": "#/$defs/ms"},
+            "facing_mode": {"enum": ["auto", "keep", "backward"], "default": "auto"}
+          },
+          "required": ["entity", "to", "duration_ms"]
+        },
+        {
+          "properties": {
+            "type": {"const": "set_state"},
+            "entity": {"$ref": "#/$defs/id"},
+            "state": {"$ref": "#/$defs/text"}
+          },
+          "required": ["entity", "state"]
+        },
+        {
+          "properties": {
+            "type": {"const": "face"},
+            "entity": {"$ref": "#/$defs/id"},
+            "facing": {"type": "string", "pattern": "^(left|right|target:[^:\\s]+)$"}
+          },
+          "required": ["entity", "facing"]
+        },
+        {
+          "properties": {"type": {"const": "spawn"}, "entity": {"$ref": "#/$defs/entity"}},
+          "required": ["entity"]
+        },
+        {
+          "properties": {"type": {"const": "despawn"}, "entity": {"$ref": "#/$defs/id"}},
+          "required": ["entity"]
+        },
+        {
+          "properties": {
+            "type": {"const": "attach"},
+            "entity": {"$ref": "#/$defs/id"},
+            "host": {"$ref": "#/$defs/id"},
+            "offset": {"$ref": "#/$defs/point", "default": [0, 0]}
+          },
+          "required": ["entity", "host"]
+        },
+        {
+          "properties": {"type": {"const": "detach"}, "entity": {"$ref": "#/$defs/id"}},
+          "required": ["entity"]
+        },
+        {
+          "properties": {
+            "type": {"const": "jitter"},
+            "entity": {"$ref": "#/$defs/id"},
+            "amplitude": {"type": "integer", "enum": [1, 2]},
+            "duration_ms": {"$ref": "#/$defs/positive"}
+          },
+          "required": ["entity", "amplitude", "duration_ms"]
+        },
+        {
+          "properties": {"type": {"const": "hitstop"}, "duration_ms": {"$ref": "#/$defs/positive"}},
+          "required": ["duration_ms"]
+        },
+        {
+          "properties": {
+            "type": {"const": "emote"},
+            "entity": {"$ref": "#/$defs/id"},
+            "symbol": {
+              "anyOf": [
+                {"enum": ["!", "?", "sweat", "vein", "cloud", "ellipsis"]},
+                {"type": "string", "pattern": "\\S", "maxLength": 2}
+              ]
+            },
+            "duration_ms": {"$ref": "#/$defs/positive"}
+          },
+          "required": ["entity", "symbol", "duration_ms"]
+        },
+        {
+          "properties": {
+            "type": {"const": "set_filter"},
+            "entity": {"$ref": "#/$defs/id"},
+            "filter": {"$ref": "#/$defs/filter"}
+          },
+          "required": ["entity", "filter"]
+        },
+        {
+          "properties": {
+            "type": {"const": "camera_shake"},
+            "amplitude": {"$ref": "#/$defs/positive"},
+            "duration_ms": {"$ref": "#/$defs/positive"},
+            "clamp_to_bounds": {"const": true, "default": true}
+          },
+          "required": ["amplitude", "duration_ms"]
+        },
+        {
+          "properties": {
+            "type": {"const": "say"},
+            "entity": {"$ref": "#/$defs/id"},
+            "speaker_name": {"$ref": "#/$defs/text"},
+            "text": {"$ref": "#/$defs/text"},
+            "cps": {"$ref": "#/$defs/positive"},
+            "portrait_state": {"$ref": "#/$defs/text"},
+            "box_style": {"enum": ["normal", "highlight", "shout"]},
+            "interrupts": {"$ref": "#/$defs/id"}
+          },
+          "required": ["entity", "text", "cps", "box_style"]
+        },
+        {
+          "properties": {"type": {"const": "bgm_play"}, "asset": {"$ref": "#/$defs/asset"}},
+          "required": ["asset"]
+        },
+        {
+          "properties": {"type": {"const": "bgm_stop"}, "hard_cut": {"$ref": "#/$defs/flag", "default": false}}
+        },
+        {
+          "properties": {
+            "type": {"const": "sfx"},
+            "asset": {"$ref": "#/$defs/asset"},
+            "loop": {"$ref": "#/$defs/flag"},
+            "persist_across_scenes": {"$ref": "#/$defs/flag", "default": false}
+          },
+          "required": ["asset"]
+        },
+        {
+          "properties": {
+            "type": {"const": "cut_in"},
+            "entity": {"$ref": "#/$defs/id"},
+            "portrait_asset": {"$ref": "#/$defs/asset"},
+            "crop_scale": {"type": "integer", "enum": [2, 3]},
+            "shout_text": {"$ref": "#/$defs/text"},
+            "slash_angle": {"type": "integer"},
+            "palette_accent": {"$ref": "#/$defs/text"},
+            "duration_ms": {"$ref": "#/$defs/positive"},
+            "hitstop_ms": {"$ref": "#/$defs/ms"},
+            "interrupts": {"$ref": "#/$defs/id"}
+          },
+          "required": ["entity", "shout_text", "slash_angle", "palette_accent", "duration_ms", "hitstop_ms"],
+          "anyOf": [{"required": ["portrait_asset"]}, {"required": ["crop_scale"]}]
+        }
+      ],
+      "unevaluatedProperties": false
+    },
+    "beat": {
+      "type": "object",
+      "required": ["id", "channel", "events"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "channel": {"enum": ["live", "spotlight", "overlay"]},
+        "world": {"$ref": "#/$defs/world"},
+        "camera": {"$ref": "#/$defs/camera"},
+        "overlay": {"$ref": "#/$defs/overlay"},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}, "minItems": 0}
+      },
+      "additionalProperties": false,
+      "if": {"properties": {"channel": {"const": "overlay"}}},
+      "then": {
+        "required": ["overlay"],
+        "properties": {
+          "overlay": {
+            "required": ["active", "tracks"],
+            "properties": {"active": {"const": true}, "tracks": {"minItems": 1}}
+          }
+        }
+      }
+    },
+    "scene": {
+      "type": "object",
+      "required": ["id", "background", "entities", "beats"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "background": {"$ref": "#/$defs/asset"},
+        "transition_in": {"$ref": "#/$defs/transition"},
+        "transition_out": {"$ref": "#/$defs/transition"},
+        "entities": {"type": "array", "items": {"$ref": "#/$defs/entity"}, "minItems": 0},
+        "beats": {"type": "array", "items": {"$ref": "#/$defs/beat"}, "minItems": 1}
+      },
+      "additionalProperties": false
+    }
+  }
+}
