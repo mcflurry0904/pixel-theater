@@ -67,6 +67,43 @@ class OrderTests(unittest.TestCase):
         self.assertEqual(layout["draw_order"], ["icon_scene"])
         self.assertEqual(icon["candidates"], 1)
 
+    def test_scene_grids_and_replaying_explicit_historical_sizes(self):
+        slots = [{"kind": kind, "id": kind} for kind in ("background", "character", "prop")]
+        for preset, stage, actor, prop, old_actor, old_prop in (
+                ("crisp", [240, 135], 40, 16, 64, 20), ("retro", [160, 90], 28, 12, 48, 12)):
+            with self.subTest(preset=preset):
+                spec = compile_order({"style_pack": preset, "slots": slots})
+                self.assertEqual([s["logical_size"] for s in spec["slots"]],
+                                 [stage, [actor, actor], [prop, prop]])
+                # A full-body sprite fills about 85% of its own grid.
+                self.assertAlmostEqual(.85 * actor / stage[1], .25, delta=.02)
+                historical = {"background": stage, "character": [old_actor] * 2, "prop": [old_prop] * 2}
+                old = {"grid_preset": preset, "logical_sizes": historical, "slots": [
+                    dict(s, logical_size=historical[s["kind"]]) for s in slots]}
+                replay = compile_order(old)
+                self.assertEqual(json.loads(json.dumps(replay["logical_sizes"])), historical)
+                for slot in replay["slots"]:
+                    w, h = historical[slot["kind"]]
+                    self.assertEqual(slot["logical_size"], [w, h])
+                    self.assertIn(f"{w}x{h} logical pixel grid", slot["prompt"])
+                old["slots"].append({"id": "guest", "kind": "character"})
+                mixed = compile_order(old)
+                self.assertEqual(mixed["slots"][1]["logical_size"], historical["character"])
+                self.assertEqual(mixed["slots"][-1]["logical_size"], [actor, actor])
+                self.assertEqual(mixed["logical_sizes"]["character"], (actor, actor))
+
+    def test_side_scrolling_camera_and_building_scale_only_for_side_view_backgrounds(self):
+        slots = [{"kind": k, "id": k} for k in ("background", "character", "prop", "tile")]
+        for perspective in ("side_view", "top_down"):
+            spec = compile_order({"perspective": perspective, "slots": slots})
+            for slot in spec["slots"]:
+                side_stage = perspective == "side_view" and slot["kind"] == "background"
+                with self.subTest(view=perspective, kind=slot["kind"]):
+                    for phrase in ("flat 2D side-scrolling stage parallel to the camera",
+                                   "no deep one-point perspective receding road or vanishing point",
+                                   "doorframes", "ground floors", "35%", "45%", "25%"):
+                        self.assertEqual(phrase in slot["prompt"], side_stage, phrase)
+
     def test_shared_art_and_scene_are_isolated_for_every_non_background_kind(self):
         kinds = ("background", "character", "prop", "icon", "vfx", "ui", "overlay", "tile")
         art = "top-left warm moonlight, cool blue shadows, dark 1px outline, 4 heads tall"

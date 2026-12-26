@@ -2,11 +2,12 @@ import {icon} from './icons.js'
 import {stage,positionsFor} from './stage.js'
 
 import {$, pad, kinds, request, slotEndpoint, download} from './ui.js'
-import {editor} from './editor.js'
+import {editor, resizeDialog} from './editor.js'
 import {orders} from './orders.js'
 import {library} from './library.js'
 
 const edit=editor(append)
+const resize=resizeDialog(append,getStyles)
 let styles
 async function getStyles() {
   return styles ??= await (await request('/styles')).json()
@@ -49,8 +50,10 @@ function selections() {
 }
 function save() {
   try {
+    // Use the last placement grid so switching back after a reload is lossless.
+    const {positions,size}=current.basis || current
     localStorage.setItem('gacha:'+current.meta.run_id, JSON.stringify({
-      selected:selections(),positions:current.positions,active:current.active
+      selected:selections(),positions,size,active:current.active
     }))
   } catch { /* Selection still works in a private session. */ }
 }
@@ -81,7 +84,8 @@ function initState(spec,meta) {
     if (positions[id] && Number.isInteger(pos?.x) && Number.isInteger(pos?.y)) positions[id]=pos
   }
   const active=slotMap.has(saved?.active)?saved.active:spec.layout.idle||spec.slots[0].id
-  const size=spec.layout.size || slotMap.get(spec.layout.background)?.logical_size || spec.slots[0].logical_size
+  const size=spec.layout.background && Array.isArray(saved?.size) && saved.size.length===2 &&
+    saved.size.every(n=>Number.isInteger(n) && n>0 && n<=512) ? saved.size : spec.layout.size
   return {meta,spec,picks,positions,active,size,slotMap,bySlot,hidden:new Set()}
 }
 
@@ -279,17 +283,22 @@ function card(entry,slot) {
   const wrap=document.createElement('div')
   wrap.className='card-wrap'
   wrap.append(btn)
-  if (entry.img) {
-    const source={library:'库',imported:'导入',edited:'微修'}[entry.source_type]
-    if (source) btn.querySelector('.badge').append(' · '+source)
-    const editButton=document.createElement('button')
-    editButton.className='edit'
-    editButton.dataset.index=entry.index
-    editButton.title='像素微修 · '+slot.label+' #'+entry.index
-    editButton.innerHTML=icon('pencil')+'微修'
-    editButton.onclick=()=>edit(current,slot,entry)
-    wrap.append(editButton)
+  const source={library:'库',imported:'导入',edited:'微修',resized:'改尺寸'}[entry.source_type]
+  if (source) btn.querySelector('.badge').append(' · '+source)
+  const tools=document.createElement('div')
+  tools.className='card-tools'
+  function action(name,symbol,label,open) {
+    const button=document.createElement('button')
+    button.className=name
+    button.dataset.index=entry.index
+    button.title=label+' · '+slot.label+' #'+entry.index
+    button.innerHTML=icon(symbol)+label
+    button.onclick=()=>open(current,slot,entry)
+    tools.append(button)
   }
+  if (entry.raw_path) action('resize','frame','改尺寸',resize)
+  if (entry.img) action('edit','pencil','微修',edit)
+  if (tools.childElementCount) wrap.append(tools)
   return wrap
 }
 
@@ -371,7 +380,10 @@ async function append(run,slot,action,body) {
   if (entry.img && (!old || (action!=='reroll' && entry.qa.passed))) select(entry)
   else {summary();renderLayers()}
   const kept=old && current.picks[slot.id]===old?'，原选卡已保留':''
-  message(`${slot.label}已追加候选 #${pad(entry.index)} · ${entry.qa.passed?'PASS':'FAIL'}${kept}`,!entry.qa.passed)
+  const {width,height}=entry.qa.logical_size
+  const dimensions=action==='resize'?' · '+width+'×'+height:''
+  message(`${slot.label}已追加候选 #${pad(entry.index)}${dimensions} · ${entry.qa.passed?'PASS':'FAIL'}${kept}`,!entry.qa.passed)
+  return entry
 }
 
 function upload(run,slot,section) {

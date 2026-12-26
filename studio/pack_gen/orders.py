@@ -90,6 +90,14 @@ def _prompt(slot, art, look, scene=""):
         composition = (f"Empty environment, {setting}{subject}. Full bleed, no characters. "
                        "Low to medium contrast, clean composition, large flat color blocks. "
                        "Leave an open walkable lower third.")
+        if look.perspective == "side_view":
+            composition += (
+                " Use a flat 2D side-scrolling stage parallel to the camera. "
+                "Keep the ground line horizontal, with no deep one-point perspective receding road "
+                "or vanishing point. Where buildings are present, doorframes and ground floors "
+                "should be about 35% to 45% of the canvas height, scaled for a 25%-tall sprite "
+                "to be added later. Draw only the empty stage."
+            )
     elif kind == "tile":
         composition = (f"Single seamless repeating tile, {subject}. Full bleed. Match left/right and "
                        "top/bottom edges exactly. No borders, seams or isolated sprites.")
@@ -172,7 +180,13 @@ def compile_order(order, *, candidates=None, max_slots=None):
             result.append(item)
 
     slots = normalize_slots(result)
+    logical_sizes = {}
     for slot in slots:
+        # Preserve recorded grids when replaying an older order. For mixed sizes
+        # of the same kind, the summary remains the preset and each slot wins.
+        kind, size = slot["kind"], tuple(slot["logical_size"])
+        if logical_sizes.setdefault(kind, size) != size:
+            logical_sizes[kind] = sizes[kind]
         slot["prompt"] = _prompt(slot, art, look, scene if slot["kind"] == "background" else "")
         if len(slot["prompt"]) > 8192:
             raise PackError("生图提示词过长，请缩短描述或调色板")
@@ -184,7 +198,7 @@ def compile_order(order, *, candidates=None, max_slots=None):
         "palette": look.palette if isinstance(look.palette, str) else "palette.json",
         "palette_colors": look.colors, "palette_id": look.palette_id,
         "perspective": look.perspective, "grid_preset": look.grid_preset,
-        "logical_sizes": {s["kind"]: sizes[s["kind"]] for s in slots},
+        "logical_sizes": logical_sizes,
         "candidates": count, "slots": slots,
     }
 

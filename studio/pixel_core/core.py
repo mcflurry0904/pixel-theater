@@ -356,10 +356,12 @@ def normalize(image, size, palette, *, remove_bg=False, tolerance=32, trim=False
     if remove_bg or segment or segmenter is not None:
         mask = _subject_mask(image, segmenter, on_warning) if segment or segmenter is not None else None
         clear_background(rgba, tolerance, mask=mask)
-    rgba[:, :, 3] = np.where(rgba[:, :, 3] >= 128, 255, 0)
-    rgba[rgba[:, :, 3] == 0] = 0
+    rgba[:, :, 3] = (rgba[:, :, 3] >= 128) * np.uint8(255)
     if resample == "nearest" or (size[0] >= image.width and size[1] >= image.height):
         pixels = np.array(Image.fromarray(rgba).resize(size, Image.Resampling.NEAREST))
+        # Nearest never blends hidden RGB. Clear it on the logical grid instead
+        # of rewriting millions of background pixels on each re-pixelization.
+        pixels[pixels[:, :, 3] == 0] = 0
         quantize(pixels, palette)
     else:
         pixels = _sample_blocks(rgba, size, palette, center=resample == "center")

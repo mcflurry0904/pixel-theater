@@ -9,10 +9,11 @@ from time import monotonic
 import httpx
 
 from studio.pack_gen import inventory
-from studio.pack_gen.media import certify, sha256
+from studio.pack_gen.media import MAX_IMAGE_BYTES, certify, sha256
 from studio.pack_gen.pipeline import elapsed, generate, lock_master, master_path, write_json
 from studio.pack_gen.providers import PROVIDERS
 from studio.pack_gen.service import PackError
+from studio.pack_gen.slots import validate_size
 from PIL import Image
 
 from .runs import candidate, candidates, load_run, pixel_file, safe_file, with_qa
@@ -57,7 +58,11 @@ def _publish(directory, stage, meta, entry):
     meta["candidates"].append(entry)
     write_json(stage / "run-meta.json", meta)
     with ExitStack() as rollback:
-        for key in ("raw_path", "pixel_path", "preview_path", "qa_path"):
+        # Re-pixelized candidates share their parent's immutable raw file.
+        keys = ("pixel_path", "preview_path", "qa_path")
+        if entry["source_type"] != "resized":
+            keys = ("raw_path", *keys)
+        for key in keys:
             target = directory / entry[key]
             if target.parent.is_symlink():
                 raise PackError("无法写入符号链接目录")
@@ -67,7 +72,21 @@ def _publish(directory, stage, meta, entry):
         rollback.pop_all()
 
 
-def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_id=None,
+def _raw_bytes(directory, parent):
+    path = safe_file(directory, parent.get("raw_path"), "raw")
+    if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        raise PackError("改尺寸需要 PNG 或 JPEG 原图")
+    with path.open("rb") as stream:
+        content = stream.read(MAX_IMAGE_BYTES + 1)
+    if len(content) > MAX_IMAGE_BYTES:
+        raise PackError("原图超过 24 MiB")
+    # Early five-slot runs did not record a source digest.
+    if "source_sha256" in parent and sha256(content) != parent["source_sha256"]:
+        raise PackError("原图 SHA-256 与批次记录不符，已停止改尺寸")
+    return content
+
+
+def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_id=None, target_size=None,
                      client=None, prompt=None, idle_index=None):
     """One serialization point for all append operations; originals stay immutable."""
     with _locks.setdefault(directory, Lock()):
@@ -97,6 +116,13 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
                 ref = _idle_reference(directory, spec, meta, idle_index)
             seed = (meta.get("base_seed", 42) + len(meta["candidates"])) % 2**31
             png = generate(provider, directory, entry, slot, text, seed, ref)
+        elif source == "resized":
+            parent = candidate(spec, meta, slot_id, index)
+            slot = dict(slot, logical_size=validate_size(target_size))
+            png = _raw_bytes(directory, parent)
+            entry.update(parent_index=index, target_size=target_size)
+            if parent.get("prompt"):
+                entry["prompt"] = parent["prompt"]
         elif source == "edited":
             parent = candidate(spec, meta, slot_id, index)
             original = pixel_file(directory, parent)
@@ -105,9 +131,12 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
                 raise PackError("原候选图已变动，请检查批次")
             with Image.open(original, formats=["PNG"]) as image:
                 size = image.size
-            if any(n > bound for n, bound in zip(size, slot["logical_size"])):
+            bounds = validate_size(parent.get("target_size", slot["logical_size"]))
+            if any(n > bound for n, bound in zip(size, bounds)):
                 raise PackError("原候选逻辑尺寸超出槽位范围")
             entry.update(parent_index=index, parent_sha256=digest)
+            if "target_size" in parent:
+                entry["target_size"] = bounds
         elif source == "library":
             png, size = inventory.pull(spec, slot, asset_id)
             entry["asset_id"] = asset_id
@@ -117,6 +146,10 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
             stage = Path(temp)
             (stage / "raw").mkdir()
             certify(stage, slot, spec, entry, png, size)
+            if source == "resized":
+                # certify processed a validated snapshot in the temporary
+                # directory. Publish only its pixel, preview and QA artifacts.
+                entry.update(raw_path=parent["raw_path"], parent_sha256=entry["source_sha256"])
             entry["elapsed_seconds"] = elapsed(start)
             lock_master(meta, spec["layout"], entry)
             if meta.get("status") == "draft" and entry["qa"]["passed"]:

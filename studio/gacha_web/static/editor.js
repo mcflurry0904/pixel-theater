@@ -1,5 +1,58 @@
 import {$, pad, notice, options} from './ui.js'
 
+// Resize always starts from the server's raw file. Never draw a rescaled
+// bitmap into the stage or send a browser-generated thumbnail for processing.
+export function resizeDialog(append,getStyles) {
+  const dialog=$('resize-dialog'), preset=$('resize-preset'), submit=$('resize-submit')
+  const width=$('resize-width'), height=$('resize-height')
+  let target
+  function fill(size) {
+    width.value=size[0]
+    height.value=size[1]
+  }
+  function busy(value) {
+    for (const el of dialog.querySelectorAll('input, button')) el.disabled=value
+    submit.classList.toggle('loading',value)
+    submit.querySelector('span').textContent=value?'正在处理…':'保存为新候选'
+  }
+  dialog.oncancel=e=>{if (submit.disabled) e.preventDefault()}
+  dialog.onclose=()=>{target=null}
+  $('resize-form').onsubmit=async e=>{
+    e.preventDefault()
+    if (!target || submit.disabled) return
+    const {run,slot,entry}=target
+    const body={index:entry.index,width:width.valueAsNumber,height:height.valueAsNumber}
+    busy(true)
+    notice('resize-notice','正在重新像素化并复检…',false)
+    try {
+      const next=await append(run,slot,'resize',body)
+      dialog.close()
+      if (next?.qa.passed && next.img) $('stage').scrollIntoView({block:'nearest'})
+    } catch (error) {notice('resize-notice',error.message)}
+    finally {busy(false)}
+  }
+  return async function open(run,slot,entry) {
+    target={run,slot,entry}
+    $('resize-slot').textContent=slot.label+' · #'+pad(entry.index)
+    $('resize-trim').hidden=!(slot.trim??['character','prop'].includes(slot.kind))
+    const actual=entry.qa?.logical_size
+    const native=actual && ['edited','library'].includes(entry.source_type)
+    fill(entry.target_size || (native?[actual.width,actual.height]:slot.logical_size))
+    preset.hidden=true
+    notice('resize-notice')
+    dialog.showModal()
+    width.select()
+    // A historical batch keeps its original grid unless the user opts in.
+    const grid=run.spec.grid_preset || 'retro'
+    const styles=await getStyles().catch(()=>null)
+    const size=styles?.presets[grid]?.[slot.kind]
+    if (!size || target?.entry!==entry) return
+    preset.hidden=false
+    preset.textContent='填入预设 '+size.join('×')
+    preset.onclick=()=>fill(size)
+  }
+}
+
 // The backing canvas is always at logical resolution. CSS draws the inspector
 // grid and checkerboard separately, so neither can enter the saved PNG.
 export function editor(append) {

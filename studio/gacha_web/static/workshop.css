@@ -43,13 +43,11 @@ section:has(>.dropzone:not([hidden])) .slot-head button {display:none}
 .dropping {outline:2px dashed var(--mint);outline-offset:2px;border-radius:8px}
 .dropping .dropzone {background:#1b3432;color:var(--mint);border-color:var(--mint)}
 .qa-warning {flex-basis:100%;overflow-wrap:anywhere;color:#ffba86}
-.card-wrap {position:relative;min-width:0}
-.edit {
-  position:absolute;right:9px;top:116px;font-size:12px;gap:5px;
-  color:#d2d8e5;padding:4px 8px;background:#0b101be6;border-color:#ffffff30
-}
-.edit svg {width:14px;height:14px}
-.edit:hover {border-color:var(--mint);color:var(--mint)}
+.card-tools {display:flex;border-top:1px solid var(--stroke)}
+.card-tools button {flex:1;border:0;border-radius:0;height:34px;font-size:12px;gap:5px;color:#c3cede}
+.card-tools button+button {border-left:1px solid var(--stroke)}
+.card-tools svg {width:14px;height:14px}
+.card-tools button:hover {background:#223136;color:var(--mint)}
 .art img {max-width:100%;max-height:100%;object-fit:contain}
 
 /* Shared scrollable dialogs. Keep submit controls and any errors visible. */
@@ -73,6 +71,13 @@ body:has(dialog[open]:not(.inline)) {overflow:hidden}
 .notice {background:#222933;padding:10px var(--space);font-size:13px;color:var(--mint);overflow:auto;overflow-wrap:anywhere;max-height:16vh}
 .notice.error {background:#39252b}
 #toast {overflow-wrap:anywhere}
+
+/* Local re-pixelization */
+#resize-dialog {width:min(420px,95vw)}
+#resize-preset {color:var(--mint)}
+.resize-fields {display:grid;grid-template-columns:1fr auto 1fr;align-items:end;gap:12px}
+.resize-fields span {color:var(--muted);line-height:36px}
+#resize-form p {margin:14px 0 0;line-height:1.7}
 
 /* Orders */
 .tabs.row {padding:3px;background:var(--well);border-radius:8px;gap:2px}
@@ -195,7 +200,6 @@ body:has(#order.inline[open]) .export-wrap {display:none}
   .style-pack label.check {grid-column:span 2}
 }
 @media (max-width:1279px) {
-  .edit {top:96px}
   #stage:has([data-mode=tile]) .hint {display:flex}
   #deck {grid-template-columns:repeat(auto-fit,minmax(min(205px,100%),1fr))}
 }
@@ -234,7 +238,6 @@ body:has(#order.inline[open]) .export-wrap {display:none}
   #deck {grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr))}
   #deck.wide-pool {grid-template-columns:1fr}
   .wide-pool .cards {grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr))}
-  .edit {top:91px}
   .slot-head {gap:2px}
   .layer {flex-basis:86px}
   #filmstrip {gap:3px;padding:6px}

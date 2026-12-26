@@ -195,6 +195,73 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(after["selected"], self.meta["selected"])
         self.assertEqual(after["candidates"][:-1], self.meta["candidates"])
 
+    async def test_resize_historical_character_preserves_grid_selection_and_master(self):
+        spec_path = self.folder / "pack-spec.json"
+        for slot in self.spec["slots"]:
+            if slot["kind"] == "character":
+                slot["logical_size"] = [64, 64]
+        self.spec["logical_sizes"]["character"] = [64, 64]
+        spec_path.write_text(json.dumps(self.spec))
+        old_spec = spec_path.read_bytes()
+        endpoint = f"{self.url}/slots/{IDLE}/resize"
+        response = await self.client.post(endpoint, json=dict(index=1, width=40, height=40))
+        self.assertEqual(response.status_code, 200, response.text)
+        entry = response.json()
+        self.assertTrue(entry["qa"]["passed"])
+        self.assertTrue(entry["qa"]["require_cutout"])
+        self.assertTrue(entry["shadow_rows"])
+        self.assertLessEqual(entry["qa"]["logical_size"]["height"], 40)
+        after = json.loads(self.meta_path.read_bytes())
+        self.assertEqual(after["candidates"][:-1], self.meta["candidates"])
+        self.assertEqual(after["selected"], self.meta["selected"])
+        self.assertEqual(after.get("master_references"), self.meta.get("master_references"))
+        self.assertEqual(spec_path.read_bytes(), old_spec)
+        detail = (await self.client.get(self.url)).json()
+        self.assertEqual(detail["spec"]["slots"][1]["logical_size"], [64, 64])
+        self.assertEqual(detail["meta"]["candidates"][-1], entry)
+        self.assertFalse(self.calls)
+
+    async def test_resize_old_jpeg_background_updates_export_grid_and_position_space(self):
+        make_legacy(self.folder)
+        spec_path = self.folder / "pack-spec.json"
+        legacy = json.loads(spec_path.read_bytes())
+        legacy.pop("order_version", None)
+        spec_path.write_text(json.dumps(legacy))
+        before = spec_path.read_bytes()
+        meta = json.loads(self.meta_path.read_bytes())
+        raw = meta["candidates"][0]
+        self.assertTrue(raw["raw_path"].endswith(".jpg"))
+        raw.pop("source_sha256")
+        self.meta_path.write_text(json.dumps(meta))
+        response = await self.client.post(f"{self.url}/slots/background/resize",
+                                          json=dict(index=1, width=120, height=68))
+        self.assertEqual(response.status_code, 200, response.text)
+        result = response.json()
+        self.assertEqual(result["raw_path"], raw["raw_path"])
+        self.assertTrue(result["qa"]["passed"])
+        choices = dict.fromkeys(LEGACY, 1)
+        choices["background"] = result["index"]
+        position = {"x": 31, "y": 42}
+        for route, name in (("export", "manifest.json"), ("atlas", "atlas.json")):
+            r = await self.client.post(f"{self.url}/{route}", json={
+                "selected": choices, "positions": {"character_idle": position}})
+            self.assertEqual(r.status_code, 200)
+            with ZipFile(io.BytesIO(r.content)) as z:
+                doc = json.loads(z.read(name))
+                self.assertEqual(doc["canvas_size"], dict(width=120, height=68))
+                slots = doc.get("slots") or {item["name"]: item for item in doc["frames"]}
+                self.assertEqual(slots["background"]["source"]["source_type"], "resized")
+                self.assertEqual(slots["background"]["source"]["target_size"], [120, 68])
+                self.assertEqual(slots["background"]["source"]["parent_index"], 1)
+                self.assertEqual(slots["character_idle"]["position"], position)
+                self.assertEqual(slots["prop_1"]["position"], {"x": 12, "y": 60})
+        path = next(p for p in (self.folder/"export").glob("*.zip") if not p.name.endswith(".atlas.zip"))
+        manifest, records = asset_lib.read_pack(path)
+        self.assertEqual(manifest["grid_preset"], "crisp")
+        self.assertEqual(len(records), 5)
+        self.assertEqual(spec_path.read_bytes(), before)
+        self.assertFalse(self.calls)
+
     async def test_unsafe_or_duplicate_spec_ids_rejected_before_generation(self):
         flag = next(slot for slot in self.spec["slots"] if slot["id"] == FLAG)
         for bad_id in ("../outside", "", BELL):
@@ -246,7 +313,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
                                  sorted(p.name for p in (self.original / folder).iterdir()))
         self.assertEqual(len(self.calls), 2)
 
-    async def test_reroll_rolls_back_when_metadata_cannot_be_published(self):
+    async def test_reroll_and_resize_roll_back_when_metadata_cannot_be_published(self):
         replace = Path.replace
 
         def deny_metadata_commit(source, target):
@@ -254,12 +321,14 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
                 raise PermissionError("read-only metadata")
             return replace(source, target)
 
-        with patch.object(Path, "replace", deny_metadata_commit):
-            response = await self.client.post(f"{self.url}/slots/{FLAG}/reroll", json={"prompt": "flag"})
+        for action, payload in (("reroll", {"prompt": "flag"}), ("resize", dict(index=1, width=16, height=16))):
+            with self.subTest(action=action), patch.object(Path, "replace", deny_metadata_commit):
+                response = await self.client.post(f"{self.url}/slots/{FLAG}/{action}", json=payload)
+                self.assertGreaterEqual(response.status_code, 400)
+                self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
+                self.assertFalse(list(self.folder.rglob(f"{FLAG}_03.*")))
+                self.assertTrue((self.folder / "raw" / f"{FLAG}_01.png").is_file())
         self.assertEqual(len(self.calls), 1)
-        self.assertGreaterEqual(response.status_code, 400)
-        self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
-        self.assertFalse(list(self.folder.rglob(f"{FLAG}_03.*")))
 
     async def test_export_zip_matches_selection_on_disk_and_in_manifest(self):
         selected = {slot: i % 2 + 1 for i, slot in enumerate(SLOTS)}

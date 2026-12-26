@@ -10,9 +10,9 @@ KINDS = ("background", "character", "prop", "vfx", "overlay", "icon", "ui", "til
 VIEWS = {"side_view": "orthographic side view", "top_down": "orthographic top-down view"}
 DEFAULT_GRID = "crisp"
 GRID_PRESETS = {
-    "retro": dict(zip(KINDS, [(160, 90), (48, 48), (12, 12), (32, 32), (160, 90),
+    "retro": dict(zip(KINDS, [(160, 90), (28, 28), (12, 12), (32, 32), (160, 90),
                               (16, 16), (64, 24), (16, 16)])),
-    "crisp": dict(zip(KINDS, [(240, 135), (64, 64), (20, 20), (48, 48), (240, 135),
+    "crisp": dict(zip(KINDS, [(240, 135), (40, 40), (16, 16), (48, 48), (240, 135),
                               (32, 32), (96, 32), (32, 32)])),
 }
 

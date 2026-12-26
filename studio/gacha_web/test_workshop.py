@@ -16,6 +16,7 @@ import httpx
 from PIL import Image
 
 from studio import asset_lib
+from studio.pixel_core.core import verify_files
 from studio.style_pack import StylePack
 from .app import create_app
 
@@ -117,6 +118,91 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(result.status_code, 400, result.text)
             self.assertEqual(logfile.read_bytes(), before)
         self.assertFalse(list(self.directory.rglob("icon_key_02.*")))
+
+    async def test_resize_reuses_raw_not_downsampled_pixels_and_keeps_originals(self):
+        await self.job(import_only=True)
+        # The upper-left detail is absent from the 8x8 candidate, but must
+        # come back when restoring the 16x16 source resolution.
+        image = Image.new("RGBA", (16, 16), "#101010")
+        image.putpixel((0, 0), (224, 64, 80, 255))
+        buf = io.BytesIO()
+        image.save(buf, "PNG")
+        first = await self.upload(buf.getvalue())
+        with Image.open(self.directory / first["pixel_path"]) as pixel:
+            self.assertEqual(pixel.getpixel((0, 0)), (16, 16, 16, 255))
+        original = {p: p.read_bytes() for p in self.directory.rglob("*")
+                    if p.is_file() and p.name != "run-meta.json"}
+        endpoint = self.endpoint + "/resize"
+        for index, width, height in ((1, 6, 5), (2, 16, 16)):
+            response = await self.http.post(endpoint, json=dict(index=index, width=width, height=height))
+            self.assertEqual(response.status_code, 200, response.text)
+            item = response.json()
+            self.assertEqual(item["source_type"], "resized")
+            self.assertEqual((item["parent_index"], item["index"]), (index, index+1))
+            self.assertEqual(item["target_size"], [width, height])
+            self.assertEqual(item["raw_path"], first["raw_path"])
+            self.assertEqual(item["source_sha256"], hashlib.sha256(buf.getvalue()).hexdigest())
+            self.assertEqual(item["qa"]["logical_size"], dict(width=width, height=height))
+            actual = verify_files(self.directory/item["pixel_path"], self.directory/item["preview_path"],
+                                  [(16, 16, 16), (224, 64, 80)])
+            self.assertTrue(actual["passed"])
+            self.assertEqual(item["qa"], dict(actual, palette="palette.json"))
+            self.assertEqual(item["qa"], json.loads((self.directory/item["qa_path"]).read_bytes()))
+        with Image.open(self.directory / item["pixel_path"]) as restored:
+            self.assertEqual(restored.tobytes(), image.tobytes())
+        self.assertEqual(list((self.directory/"raw").iterdir()), [self.directory/first["raw_path"]])
+        # A larger logical candidate must remain editable, even after reload.
+        result = await self.http.post(self.endpoint+"/edit", json={"png": encoded(buf.getvalue()), "index": 3})
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(result.json()["target_size"], [16, 16])
+        self.assertEqual(original, {p: p.read_bytes() for p in original})
+        self.assertFalse(self.calls)
+
+    async def test_resize_rejects_invalid_inputs_and_unsafe_or_changed_raw_atomically(self):
+        await self.job(import_only=True)
+        first = await self.upload()
+        path = self.directory / first["raw_path"]
+        log = self.directory / "run-meta.json"
+        before = log.read_bytes()
+        endpoint = self.endpoint + "/resize"
+        body = dict(index=1, width=12, height=14)
+        for changes in ({"width": 0}, {"height": 513}, {"width": 3.5}, {"height": "10"},
+                        {"index": True}, {"index": 0}, {"raw_path": "../another.png"}):
+            with self.subTest(changes=changes):
+                self.assertEqual((await self.http.post(endpoint, json=body | changes)).status_code, 422)
+        self.assertEqual((await self.http.post(endpoint, json=dict(body, index=999))).status_code, 400)
+        foreign = {"Origin": "https://example.org"}
+        self.assertEqual((await self.http.post(endpoint, json=body, headers=foreign)).status_code, 403)
+        moved = path.rename(self.runs / "outside.png")
+        self.assertEqual((await self.http.post(endpoint, json=body)).status_code, 400)
+        path.symlink_to(moved)
+        self.assertEqual((await self.http.post(endpoint, json=body)).status_code, 400)
+        path.unlink()
+        path.write_bytes(sprite(color="#e04050"))
+        changed = await self.http.post(endpoint, json=body)
+        self.assertEqual(changed.status_code, 400)
+        self.assertIn("SHA-256", changed.text)
+        self.assertEqual(log.read_bytes(), before)
+        self.assertFalse(list(self.directory.rglob("icon_key_02.*")))
+        self.assertFalse(self.calls)
+
+    async def test_resize_still_checks_cutout_after_trimming_and_blocks_bad_export(self):
+        self.slot.update(remove_bg=True, trim=True)
+        await self.job(import_only=True)
+        image = Image.new("RGBA", (8, 8), "#ff00ff")
+        image.paste("#101010", (1, 1, 7, 7))
+        buf = io.BytesIO()
+        image.save(buf, "PNG")
+        await self.upload(buf.getvalue())
+        response = await self.http.post(self.endpoint+"/resize", json=dict(index=1, width=16, height=16))
+        self.assertEqual(response.status_code, 200)
+        item = response.json()
+        self.assertEqual(item["qa"]["logical_size"], dict(width=12, height=12))
+        self.assertTrue(item["qa"]["cutout_warning"])
+        self.assertFalse(item["qa"]["passed"])
+        result = await self.http.post(self.url+"/export", json={"selected": {"icon_key": 2}})
+        self.assertEqual(result.status_code, 400)
+        self.assertFalse(self.calls)
 
     async def test_native_cropped_import_and_two_independent_master_groups(self):
         self.order["slots"] = [dict(self.slot, id=person+"_"+state, kind="character",

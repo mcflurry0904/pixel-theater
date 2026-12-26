@@ -66,7 +66,7 @@ def save_raw(directory, name, content, *, only_png=False):
         with Image.open(io.BytesIO(content), formats=formats) as image:
             image.load()
     except (OSError, ValueError, Image.DecompressionBombError, SyntaxError, OverflowError):
-        raise PackError("需要有效的单帧 PNG" if only_png else "生图接口未返回有效的 PNG/JPEG") from None
+        raise PackError("需要有效的单帧 PNG" if only_png else "原图必须是有效的单帧 PNG/JPEG") from None
     path = directory / "raw" / (name + suffix)
     with path.open("xb") as dest:
         dest.write(content)
@@ -138,7 +138,7 @@ def pixel_core(directory, raw, slot, palette):
 
 def certify(directory, slot, spec, entry, content, exact_size=None, *, processor=pixel_core):
     raw = save_raw(directory, f"{slot['id']}_{entry['index']:02}", content,
-                   only_png=entry["source_type"] != "generated")
+                   only_png=entry["source_type"] not in ("generated", "resized"))
     entry.update(raw_path=raw.relative_to(directory).as_posix(), source_sha256=sha256(content))
     if entry["source_type"] == "imported":
         slot = dict(slot, imported=True)

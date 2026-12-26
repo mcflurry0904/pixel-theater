@@ -31,6 +31,16 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(list(result.tobytes()), [0] * 12 + [2, 2, 2, 255] * 3)
         self.assertEqual(inspect_output(result, preview(result), palette)["unique_colors"]["count"], 1)
 
+    def test_resampling_never_retains_or_blends_rgb_from_transparent_pixels(self):
+        source = Image.new("RGBA", (48, 32), (255, 0, 255, 127))
+        source.paste((255, 255, 255, 128), (24, 0, 48, 32))
+        expected = Image.new("RGBA", (6, 4))
+        expected.paste("white", (3, 0, 6, 4))
+        for mode in ("nearest", "center", "mode"):
+            with self.subTest(mode=mode):
+                result = normalize(source, expected.size, [(255, 0, 255), (255, 255, 255)], resample=mode)
+                self.assertEqual(result.tobytes(), expected.tobytes())
+
     def test_matte_uses_connectivity_and_anchor_uses_visible_bounds(self):
         source = Image.new("RGB", (12, 10), "#ffffff")
         source.putpixel((1, 1), (252, 250, 248))

@@ -208,6 +208,29 @@
   </section>
   <div class="notice" id="order-notice" role="status" hidden></div>
 </dialog>
+<dialog id="resize-dialog" class="work-dialog" aria-labelledby="resize-title">
+  <div class="dialog-head row">
+    <h2 id="resize-title"><i data-icon="frame"></i>改尺寸</h2>
+    <button type="button" class="icon" title="关闭改尺寸" data-close><i data-icon="close"></i></button>
+  </div>
+  <form id="resize-form" class="dialog-content">
+    <div class="row sub-head">
+      <h3 id="resize-slot"></h3>
+      <button type="button" class="text-btn" id="resize-preset" hidden></button>
+    </div>
+    <div class="resize-fields">
+      <label>逻辑宽度（px）<input type="number" id="resize-width" min="1" max="512" step="1" required autofocus></label>
+      <span aria-hidden="true">×</span>
+      <label>逻辑高度（px）<input type="number" id="resize-height" min="1" max="512" step="1" required></label>
+    </div>
+    <p class="muted">从本地原图重新像素化，保留原候选，不消耗生图额度。<span id="resize-trim">自动裁边后成品可能比输入尺寸小。</span></p>
+  </form>
+  <div class="notice" id="resize-notice" role="status" hidden></div>
+  <div class="dialog-foot row actions">
+    <button type="button" class="button" data-close>取消</button>
+    <button class="primary" id="resize-submit" form="resize-form"><i data-icon="plus"></i><span>保存为新候选</span></button>
+  </div>
+</dialog>
 <dialog id="editor" class="work-dialog">
   <div class="dialog-head row">
     <h2><i data-icon="pencil"></i>像素微修</h2>

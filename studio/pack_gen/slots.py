@@ -12,6 +12,12 @@ _POSES = {"idle": "角色 · 待机", "reaction": "角色 · 反应"}
 _ORIGINAL_GRID = {"background": [160, 90], "character": [32, 32], "prop": [16, 16]}
 
 
+def validate_size(size):
+    if not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and 1 <= n <= 512 for n in size):
+        raise PackError("槽位的逻辑宽高须为 1 至 512 的整数")
+    return size
+
+
 def normalize_slots(slots):
     """Validate in one pass; legacy characters had two ordered, unnamed poses."""
     if not isinstance(slots, list) or not slots:
@@ -22,9 +28,7 @@ def normalize_slots(slots):
     for raw in slots:
         if not isinstance(raw, dict) or raw.get("kind") not in KINDS:
             raise PackError("无效的槽位类型")
-        size = raw.get("logical_size")
-        if not isinstance(size, list) or len(size) != 2 or not all(type(n) is int and 1 <= n <= 512 for n in size):
-            raise PackError("槽位的逻辑宽高须为 1 至 512 的整数")
+        validate_size(raw.get("logical_size"))
         key, kind = raw.get("id"), raw["kind"]
         if not isinstance(key, str) or len(key) > 48 or not _SLOT_ID.fullmatch(key):
             raise PackError("槽位 id 必须是最多 48 字符的英文 snake_case 标识符")

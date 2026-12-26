@@ -9,8 +9,10 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 from PIL import Image
 
+from studio.pack_gen.inventory import criteria
 from studio.pack_gen.media import rgb_palette
 from studio.pack_gen.service import PackError
+from studio.pack_gen.slots import validate_size
 from studio.pixel_core.core import SCALE, tile_check, verify_files
 from studio.pixel_core.sheets import build_sheet
 
@@ -21,7 +23,7 @@ SOURCE_FIELDS = (
     "generation_seconds", "elapsed_seconds", "source_type", "source_name",
     "filename", "asset_id", "similarity", "warnings",
     "source_asset_id", "source_pack_id", "source_slot_id", "source_sha256",
-    "parent_index", "parent_sha256", "reference_path", "reference_sha256",
+    "parent_index", "parent_sha256", "target_size", "reference_path", "reference_sha256",
 )
 SLOT_FIELDS = ("kind", "label", "description", "group", "state", "frame", "frame_count", "appearance",
                "summary", "require_cutout", "keep_main_component", "segment")
@@ -73,6 +75,11 @@ def _snapshot(directory, raw, slot, assets, palette):
     enlarged.unlink()
     if not actual["passed"] or any(qa.get(k) != v for k, v in actual.items()):
         raise PackError("候选图或预览未通过落盘 QA 复检")
+    if "target_size" in entry:
+        grid = validate_size(entry["target_size"])
+        size = [actual["logical_size"][k] for k in ("width", "height")]
+        if any(n > limit for n, limit in zip(size, grid)) or (slot["kind"] == "background" and size != grid):
+            raise PackError("重设的网格尺寸与候选图不一致")
     return saved, qa
 
 
@@ -118,6 +125,25 @@ def _selection(directory, selected, positions, stage):
             "logical_size": qa["logical_size"], "anchor": qa["anchor"],
             "position": {"x": position["x"], "y": position["y"]}, "source": source, "qa": qa,
         }
+    bg = layout["background"]
+    if bg and "target_size" in manifest["slots"][bg]["source"]:
+        # The selected background is the canvas. Only default positions move
+        # with it; explicit coordinates already belong to the new grid.
+        canvas = manifest["slots"][bg]["logical_size"]
+        manifest["canvas_size"] = canvas
+        width, height = layout["size"]
+        for key, point in layout["positions"].items():
+            if key not in positions:
+                manifest["slots"][key]["position"] = {
+                    "x": round(point["x"] * canvas["width"] / width),
+                    "y": round(point["y"] * canvas["height"] / height),
+                }
+        # Legacy orders had fixed background grids. Export a v2 custom
+        # dimension without migrating the original run or changing its style.
+        manifest["order_version"] = 2
+        if "grid_preset" not in manifest:
+            background = next(s for s in spec["slots"] if s["id"] == bg)
+            manifest["grid_preset"] = criteria(spec, background)["grid_preset"]
     return manifest, palette
 
 

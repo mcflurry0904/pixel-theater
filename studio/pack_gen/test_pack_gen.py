@@ -166,7 +166,7 @@ class PackTests(unittest.TestCase):
         spec = json.loads((directory / "pack-spec.json").read_text())
         self.assertEqual(spec["grid_preset"], "retro")
         self.assertEqual([s["logical_size"] for s in spec["slots"]],
-                         [[160, 90], [48, 48], [48, 48], [12, 12], [12, 12]])
+                         [[160, 90], [28, 28], [28, 28], [12, 12], [12, 12]])
         self.assertEqual(json.loads((directory / "palette.json").read_text()), spec["palette_colors"])
         for i, body in enumerate(calls):
             self.assertIn("top-down", body["prompt"])
@@ -223,7 +223,7 @@ class PackTests(unittest.TestCase):
         meta = json.loads((directory / "run-meta.json").read_text())
         self.assertEqual(spec["grid_preset"], "crisp")
         self.assertEqual(spec["logical_sizes"], {
-            "background": [240, 135], "character": [64, 64], "prop": [20, 20],
+            "background": [240, 135], "character": [40, 40], "prop": [16, 16],
         })
         subjects = [PARTS["background"], PARTS["idle"], PARTS["reaction"], *PARTS["props"]]
         self.assertEqual([s["id"] for s in spec["slots"]], [s["id"] for s in subjects])

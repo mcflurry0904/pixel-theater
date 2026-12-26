@@ -59,6 +59,12 @@ class Edit(Upload):
     index: StrictInt = Field(ge=1)
 
 
+class Resize(BaseModel, extra="forbid"):
+    index: StrictInt = Field(ge=1)
+    width: StrictInt = Field(ge=1, le=512)
+    height: StrictInt = Field(ge=1, le=512)
+
+
 class Pull(BaseModel):
     asset_id: StrictInt = Field(gt=0)
 
@@ -241,6 +247,11 @@ def create_app(runs=STUDIO / "runs", transport=None):
     def edit(run_id: str, slot_id: str, body: Edit):
         folder = directory(run_id)
         return append_candidate(folder, slot_id, "edited", png=body.data(), index=body.index)
+
+    @app.post("/api/runs/{run_id}/slots/{slot_id}/resize")
+    def resize(run_id: str, slot_id: str, body: Resize):
+        return append_candidate(directory(run_id), slot_id, "resized", index=body.index,
+                                target_size=[body.width, body.height])
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/reuse")
     def reuse(run_id: str, slot_id: str, body: Pull):

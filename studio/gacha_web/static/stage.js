@@ -10,10 +10,12 @@ function rounded(value) {
   return value - lo === .5 && lo % 2 === 0 ? lo : Math.round(value)
 }
 
-export function positionsFor(spec) {
-  // Keep the original positions intact for reset, including after a drag.
+export function positionsFor(spec,size=spec.layout.size,basis=spec.layout) {
+  // Scale only integer anchors when changing backgrounds, never the sprites.
   const positions = Object.create(null)
-  for (const [id,point] of Object.entries(spec.layout.positions)) positions[id] = {...point}
+  for (const [id,point] of Object.entries(basis.positions)) {
+    positions[id]={x:rounded(point.x*size[0]/basis.size[0]),y:rounded(point.y*size[1]/basis.size[1])}
+  }
   return positions
 }
 
@@ -25,8 +27,20 @@ export function stage(onChange) {
   const key = slot => slot.kind+':'+(slot.group || 'default')
   const active = () => data.slotMap.get(data.active)
 
+  function syncBackground() {
+    const bg=data.picks[data.spec.layout.background]?.img
+    if (!bg || (data.size[0]===bg.naturalWidth && data.size[1]===bg.naturalHeight)) return false
+    // Preserve the last manually placed anchors to avoid cumulative rounding
+    // when comparing several differently sized backgrounds in succession.
+    data.basis??={size:data.size,positions:data.positions}
+    data.size=[bg.naturalWidth,bg.naturalHeight]
+    data.positions=positionsFor(data.spec,data.size,data.basis)
+    return true
+  }
+
   function load(run) {
     data=run
+    syncBackground()
     const {draw_order,background}=run.spec.layout
     order=draw_order.filter(id=>id!==background)
     hover=drag=null
@@ -54,8 +68,11 @@ export function stage(onChange) {
   }
 
   function focus() {
-    if (mode==='scene') draw()
-    else setMode(mode==='single'?'single':preferred())
+    const changed=syncBackground()
+    if (mode==='scene') {
+      if (changed) setMode('scene')
+      else draw()
+    } else setMode(mode==='single'?'single':preferred())
   }
 
   function setMode(next) {
@@ -71,11 +88,12 @@ export function stage(onChange) {
     frames=animation?groups.get(key(active())):[active()]
     frame=frames.indexOf(active())
     $('frame').max=frames.length
-    size=scene?data.size:[0,1].map(axis=>{
-      const dimensions=frames.map(s=>data.picks[s.id]?.img)
-      if (tile && dimensions[0]) return 3*(axis?dimensions[0].naturalHeight:dimensions[0].naturalWidth)
-      return Math.max(...frames.map(s=>s.logical_size[axis]))*(tile?3:1)
-    })
+    size=scene?data.size:[0,1].map(axis=>Math.max(...frames.map(slot=>{
+      const entry=data.picks[slot.id]
+      const extent=axis?entry?.img?.naturalHeight:entry?.img?.naturalWidth
+      const target=(entry?.target_size || slot.logical_size)[axis]
+      return tile?3*(extent||target):Math.max(extent||0,target)
+    })))
     $('size').textContent=size.join(' × ')
     const entry=data.picks[data.active]
     const seam=entry?.qa.tile?.seamless
@@ -181,7 +199,7 @@ export function stage(onChange) {
     const {background} = data.spec.layout
     const bg = data.picks[background]
     if (bg?.img && !data.hidden.has(background)) {
-      ctx.drawImage(bg.img,0,0,canvas.width,canvas.height)
+      ctx.drawImage(bg.img,0,0,bg.img.naturalWidth*scale,bg.img.naturalHeight*scale)
       // Backend scanlines match the CLI preview at logical resolution.
       if ($('shadows').getAttribute('aria-pressed')==='true') {
         ctx.fillStyle='#14122850'
@@ -225,6 +243,7 @@ export function stage(onChange) {
   function move(x,y) {
     const point = data.positions[data.active]
     if (!point) return
+    data.basis=null
     const [w,h] = data.size
     point.x = Math.min(w,Math.max(0,Math.round(x)))
     point.y = Math.min(h,Math.max(0,Math.round(y)))
@@ -301,7 +320,8 @@ export function stage(onChange) {
     $(coord).onkeydown = e => { if (e.key === 'Enter') e.target.blur() }
   }
   $('reset').onclick = () => {
-    data.positions = positionsFor(data.spec)
+    data.basis=data.spec.layout
+    data.positions = positionsFor(data.spec,data.size)
     draw()
     onChange(false)
   }
