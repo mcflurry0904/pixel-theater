@@ -1,0 +1,56 @@
+# Pixel Theater 稳定非机密配置（入库默认值）
+# 个人非机密覆盖请写入 theater.local.toml（已被 .gitignore 忽略）
+# 机密（*_API_KEY / *_TOKEN / *_SECRET / DATABASE_URL）严禁写入 TOML，仅允许放在 .env 或系统环境变量
+
+[director]
+provider = "volc"
+max_heal_rounds = 3
+http_timeout_s = 240
+
+[director.volc]
+base_url = "https://ark.cn-beijing.volces.com/api/v3"
+model = ""
+reasoning_effort = ""
+
+[director.volc.roles]
+
+[director.openai]
+base_url = "https://api.openai.com/v1"
+model = ""
+reasoning_effort = ""
+
+[director.openai.roles]
+
+[studio]
+provider = "volc"
+grid_preset = "crisp"
+perspective = "side_view"
+palette = "endesga32"
+candidates = 2
+budget = 40
+max_images = 40
+max_lookups = 128
+http_timeout_s = 180
+web_host = "127.0.0.1"
+web_port = 8765
+
+[studio.volc]
+planner_model = "doubao-seed-2-2-turbo-261215"
+image_model = "doubao-seedream-4-0-20260415"
+
+[studio.colab]
+webhook_url = ""
+model = ""
+
+[stage]
+encoder = "auto"
+mp4_fps = 60
+mp4_width = 3840
+mp4_height = 2160
+gif_fps = 30
+gif_scale = 4
+frame_scale = 4
+
+[paths]
+cartridges_dir = "cartridges"
+runs_dir = "studio/runs"

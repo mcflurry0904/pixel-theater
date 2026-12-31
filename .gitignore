@@ -12,6 +12,7 @@ desktop.ini
 .env
 .env.*
 !.env.sample
+theater.local.toml
 
 # Logs and temporary files
 *.log

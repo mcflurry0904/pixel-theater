@@ -1,0 +1,9 @@
+#!/bin/sh
+ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+if [ -z "${PYTHONPATH:-}" ]; then
+    PYTHONPATH="$ROOT"
+else
+    PYTHONPATH="$ROOT:$PYTHONPATH"
+fi
+export PYTHONPATH
+exec python3 -B -m pixel_theater "$@"

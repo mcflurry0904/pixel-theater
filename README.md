@@ -1,4 +1,27 @@
-# 像素剧场 · Studio 配置指南
+# 像素剧场 · 使用与配置指南
+
+## 统一 CLI（人类 & Agent 入口）
+
+仓库根目录提供纯标准库统一入口 `pixel-theater.cmd`（Windows）/ `./pixel-theater`（POSIX）/ `python -m pixel_theater`，自动路由 `studio/.venv` 与 `stage/target/release/stage-cli.exe`，支持任意目录调用。
+
+| 命令 | 用途 |
+| --- | --- |
+| `pixel-theater doctor [--json]` | 检查运行时、GPU/NVENC、密钥存在性（不打印明文）与配置来源 |
+| `pixel-theater describe` | 输出机器可读的 CLI Schema、状态机与退出码（供外部 Agent 自发现） |
+| `pixel-theater status <show> [--json]` | 纯只读查看剧目阶段、轮次、产物与 `next_actions` |
+| `pixel-theater step <show> [flags] [--json]` | 非交互推进剧目状态机（`--source` / `--auto` / `--approve` / `--accept-ai` / `--notes`） |
+| `pixel-theater asset <fulfill\|gen\|export\|ui>` | 缺口补料（默认自动导出并挂载回剧目，支持 `--dry-run` 与 `--colab-url`）、生图、无头导出、打开画室 |
+| `pixel-theater render <target> [--format mp4\|gif\|frame\|wav]` | 自动识别剧目目录 / `draft.json` / `timeline.json`，按需编译并调用 `stage-cli` |
+| `pixel-theater verify <target> [--compile-out PATH]` | 纯只读自动识别卡带或清单并执行 `protocol` 校验 |
+
+**三层配置隔离**：
+- **机密层（Secret）**：仅系统环境变量 > 根目录 `.env`（`*_API_KEY`、`*_TOKEN`、`*_SECRET`、`DATABASE_URL`）。
+- **稳定配置层（Config）**：`theater.toml`（入库默认） < `theater.local.toml`（gitignored 个人覆盖）。若误将密钥写入 TOML 将直接阻断报错。
+- **运行参数层（Runtime Flag）**：单次 CLI 参数优先级最高（如 `--provider`、`--budget`、`--colab-url`、`--json`）。
+
+---
+
+## Studio 快速试用与 `.env` 配置
 
 Studio 可以把本地图片或一句话需求做成像素素材，在浏览器里选图、微修、预览动画并导出 ZIP 或精灵表。
 

@@ -20,6 +20,8 @@ pixel-theater/
 ├── protocol/           # 1. 卡带协议：全局唯一事实源（Schema + 静态校验器）
 ├── studio/             # 2. 演员工坊：美术/音效生产流水线，产出 manifest.json 与资产包
 ├── director/           # 3. 导演流水线：运行态编剧、导演、审片模块与 Prompt 规范
+├── pixel_theater/      # 统一 Agent-Native CLI（纯标准库，三层配置隔离）
+├── theater.toml        # 稳定非机密默认配置（个人覆盖用 theater.local.toml）
 ├── desk/               # 4. 审片复核台：可视化逐拍预演、人工轻改、封箱定稿
 ├── stage/              # 5. 纯粹放映引擎：吃进合法卡带直接渲染输出（4K 实机/录屏）
 └── cartridges/         # 6. 外挂剧目卡带目录（每部剧独立子目录，删除任意剧目不影响核心运行）
@@ -68,4 +70,4 @@ pixel-theater/
 * **运行态导演模块规范**：`director/prompts/director.md`
 * **运行态审片裁判规范**：`director/prompts/critic.md`
 * **卡带与资产清单 Schema**：`protocol/`（已冻结 v0.1.1，纯标准库零三方依赖）
-* **当前模块状态**：`protocol/` v0.1.1 已冻结；`director/` 已实现五角色（`writer`、`script_critic`、`casting`、`director`、`critic`）与 `director/SPEC.md`；`studio/asset_lib/`（DB/S3）降级为完全可选的休眠模块；`desk/` 暂缓；`stage/` 为 Rust/WGPU+WASM 零扫描线纯净放映引擎。
+* **当前模块状态**：`protocol/` v0.1.1 已冻结；`director/` 已实现五角色（`writer`、`script_critic`、`casting`、`director`、`critic`）与 `director/SPEC.md`；`studio/asset_lib/`（DB/S3）降级为完全可选的休眠模块；`desk/` 暂缓；`stage/` 为 Rust/WGPU+WASM 零扫描线纯净放映引擎；`pixel_theater/` 为纯标准库统一 CLI（`doctor`/`status`/`step`/`asset`/`render`/`verify`/`describe`）。
