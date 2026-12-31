@@ -15,7 +15,6 @@ from zipfile import ZipFile
 import httpx
 from PIL import Image
 
-from studio import asset_lib
 from studio.pixel_core.core import verify_files
 from studio.style_pack import StylePack
 from .app import create_app
@@ -220,11 +219,15 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
         await self.upload(slot="red_idle")
         result = await self.http.post(target, json={"idle_index": 2})
         self.assertEqual(result.status_code, 200, result.text)
-        self.assertTrue(self.calls[0]["image"].endswith(encoded(red)))
-        self.assertEqual(result.json()["reference_sha256"], hashlib.sha256(red).hexdigest())
+        self.assertTrue(self.calls[0]["image"].endswith(encoded(self.image)))
+        self.assertEqual(result.json()["reference_sha256"], hashlib.sha256(self.image).hexdigest())
+        no_override = await self.http.post(target, json={})
+        self.assertEqual(no_override.status_code, 200, no_override.text)
+        self.assertTrue(self.calls[1]["image"].endswith(encoded(red)))
+        self.assertEqual(no_override.json()["reference_sha256"], hashlib.sha256(red).hexdigest())
         (self.directory/original["raw_path"]).write_bytes(self.image)
         self.assertEqual((await self.http.post(target, json={})).status_code, 400)
-        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(len(self.calls), 2)
 
     async def test_tile_and_frame_progress(self):
         self.order["slots"] = [dict(self.slot, kind="tile", id="sand"),
@@ -287,6 +290,7 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
             self.assertFalse(list((self.directory/"raw").iterdir()))
 
     async def test_asset_status_read_integrity_pull_and_filter(self):
+        from studio import asset_lib
         await self.job(import_only=True)
         self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
         record = dict(asset_id=9, kind="icon", perspective="side_view", grid_preset="crisp",
@@ -306,6 +310,7 @@ class WorkshopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len((await self.http.get(self.url)).json()["meta"]["candidates"]),1)
 
     async def test_library_validation_and_service_failure_have_distinct_status(self):
+        from studio import asset_lib
         self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
         params = dict(query="药瓶", palette="endesga32", grid_preset="crisp", perspective="side_view")
         url = "/api/library/search"

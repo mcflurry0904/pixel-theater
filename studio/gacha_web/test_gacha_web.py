@@ -15,7 +15,6 @@ from zipfile import ZipFile
 
 import httpx
 
-from studio import asset_lib
 from studio.pack_gen.pipeline import STUDIO, run
 
 from .app import create_app
@@ -255,6 +254,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(slots["background"]["source"]["parent_index"], 1)
                 self.assertEqual(slots["character_idle"]["position"], position)
                 self.assertEqual(slots["prop_1"]["position"], {"x": 12, "y": 60})
+        from studio import asset_lib
         path = next(p for p in (self.folder/"export").glob("*.zip") if not p.name.endswith(".atlas.zip"))
         manifest, records = asset_lib.read_pack(path)
         self.assertEqual(manifest["grid_preset"], "crisp")
@@ -364,6 +364,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.calls)
 
     async def test_unconfigured_library_is_optional_and_commit_skips_export(self):
+        from studio import asset_lib
         self.enterContext(patch.object(asset_lib, "is_configured", return_value=False))
         commit = self.enterContext(patch.object(asset_lib, "commit"))
         search = self.enterContext(patch.object(asset_lib, "search"))
@@ -378,6 +379,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         search.assert_not_called()
 
     async def test_library_commit_receives_current_export_and_preserves_it_on_failure(self):
+        from studio import asset_lib
         self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
         commit = self.enterContext(patch.object(asset_lib, "commit", return_value={"pack_id": "test"}))
         self.assertEqual((await self.client.get("/api/library/status")).json(), {"configured": True})
@@ -404,6 +406,7 @@ class GachaWebTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.meta_path.read_bytes(), (self.original / "run-meta.json").read_bytes())
 
     async def test_library_search_forwards_filters_and_bounds_top_k(self):
+        from studio import asset_lib
         self.enterContext(patch.object(asset_lib, "is_configured", return_value=True))
         results = [{"slot_id": BELL}]
         search = self.enterContext(patch.object(asset_lib, "search", return_value=results))

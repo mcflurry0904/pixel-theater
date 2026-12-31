@@ -485,7 +485,7 @@ $('roll').oncancel = e => { if (pending) e.preventDefault() }
 $('restore').onclick = () => $('prompt').value=rollingSlot.prompt || rollingSlot.description || rollingSlot.label
 function busy(value) {
   pending = value
-  for (const control of $('roll').querySelectorAll('button,textarea')) control.disabled=value
+  for (const control of $('roll').querySelectorAll('button,textarea,select')) control.disabled=value
   $('confirm').classList.toggle('loading',value)
   $('confirm').querySelector('span').textContent = value?'正在绘制…':
     rollingRun.picks[rollingSlot.id]?'再画一张':'画一张'
@@ -508,7 +508,10 @@ $('roll-form').onsubmit = async e => {
     const run = rollingRun, slot = rollingSlot
     const {masters,idle}=run.spec.layout
     const master=masters?.[slot.id] || idle
-    await append(run,slot,'reroll',{prompt,idle_index:run.picks[master]?.index})
+    const payload={prompt,idle_index:run.picks[master]?.index}
+    const chosenProvider=$('roll-provider').value
+    if (chosenProvider) payload.provider=chosenProvider
+    await append(run,slot,'reroll',payload)
     $('roll').close()
   } catch(error) {
     $('roll-msg').classList.add('error')

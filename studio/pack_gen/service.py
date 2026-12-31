@@ -2,8 +2,6 @@
 
 import os
 
-import httpx
-
 ARK = "https://ark.cn-beijing.volces.com/api/v3"
 
 
@@ -19,6 +17,8 @@ def required(name):
 
 
 def post(client, service, url, token, body):
+    import httpx
+
     headers = {"Authorization": f"Bearer {token}"} if token else {}
     try:
         response = client.post(url, headers=headers, json=body, follow_redirects=False)
@@ -43,4 +43,6 @@ def post(client, service, url, token, body):
         reason += "，请确认 VOLCENGINE_API_KEY 已开通指定方舟生图模型的调用权限"
     if service == "hf" and code in (401, 403):
         reason += "，请确认 HF_TOKEN_FOR_CODEX 具有 Inference Providers 权限"
+    if service == "colab" and code == 401:
+        reason += "，请确认本机 COLAB_WEBHOOK_TOKEN 与 Colab 单元格中的令牌一致"
     raise PackError(f"{service} HTTP {code}，{reason}")

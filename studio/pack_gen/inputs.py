@@ -2,7 +2,7 @@
 
 import json
 
-from studio.pixel_core.core import PALETTES
+from studio.pixel_core.palettes import PALETTES
 from studio.style_pack import GRID_PRESETS, StylePack
 from .media import local_file
 from .orders import compile_order, markdown_order

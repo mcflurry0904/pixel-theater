@@ -3,34 +3,92 @@
 import os
 import re
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 
 from protocol import _schema, validator
 
 _APU = Path(validator.__file__).resolve().parent / "examples/builtin_apu/manifest.json"
+_APU_REL = "packs/builtin_apu/manifest.json"
 _VISUAL = ("background", "character", "prop", "vfx", "overlay", "icon", "ui", "tile")
 # The Markdown importer detects a repeated header anywhere within a table.
 _KIND_HEADERS = set("kind type asset_type 类型 类别 资产类型 素材类型".split())
 _NAME_HEADERS = set("id slot_id asset_id asset_key 素材id 资产id 槽位id 编号 label name 名称 中文名 素材名称 资产名称".split())
 
 
-def _manifest(path):
+def _builtin_pack():
+    report = validator._Report()
+    pack = validator._read(_APU, "manifest", report)
+    if report.errors:
+        raise validator.ValidationError(report.result())
+    return pack
+
+
+def _mount_path(path: Path, root: Path) -> str:
+    resolved = path.resolve()
+    try:
+        return Path(os.path.relpath(resolved, root.resolve())).as_posix()
+    except ValueError:
+        return resolved.as_posix()
+
+
+def _write_builtin(root: Path) -> None:
+    target = root / _APU_REL
+    data = _APU.read_bytes()
+    if target.is_file() and target.read_bytes() == data:
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(dir=target.parent, mode="wb", delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.close()
+            os.replace(tmp.name, target)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def _manifest(path, *, allow_builtin=True):
     # validate_manifest returns diagnostics only. Use its reader so atlas and
     # slot groups expose exactly the same states as the protocol simulator.
     report = validator._Report()
     pack = validator._read(path, "manifest", report)
     if report.errors:
         raise validator.ValidationError(report.result())
-    if pack["pack_id"] == "builtin_apu" and path.resolve() != _APU.resolve():
+    if pack["pack_id"] == "builtin_apu" and (not allow_builtin or pack != _builtin_pack()):
         raise ValueError("builtin_apu 为内置包，禁止替换")
     return pack
 
 
+def _check_style(packs):
+    style = None
+    for key, pack in packs.items():
+        if any(a["kind"] in _VISUAL for a in pack["assets"].values()):
+            current = (pack["grid_preset"], pack["logical_canvas"], pack["perspective"])
+            if style is not None and style != current:
+                raise ValueError(f"视觉包网格、画布或视角不一致 {key}")
+            style = current
+
+
 def mounts(root: Path, paths: list[str], previous: list[dict]) -> list[dict]:
     """User paths are relative to the caller. Stored paths are relative to draft.json."""
+    loaded = {}
+    for raw in paths:
+        path = Path(raw)
+        pack = _manifest(path, allow_builtin=False)
+        loaded[pack["pack_id"]] = (path, pack)
+    existing = {}
+    for mount in previous:
+        if mount["pack_id"] == "builtin_apu":
+            continue
+        existing[mount["pack_id"]] = _manifest((root / mount["manifest"]).resolve(), allow_builtin=False)
+    merged_packs = dict(existing)
+    for key, (_, pack) in loaded.items():
+        merged_packs[key] = pack
+    _check_style(merged_packs)
     index = {m["pack_id"]: m["manifest"] for m in previous}
-    for path in [*map(Path, paths), _APU]:
-        pack = _manifest(path)
-        index[pack["pack_id"]] = Path(os.path.relpath(path.resolve(), root)).as_posix()
+    for key, (path, _) in loaded.items():
+        index[key] = _mount_path(path, root)
+    _write_builtin(root)
+    index["builtin_apu"] = _APU_REL
     result = [dict(pack_id=key, manifest=value) for key, value in index.items()]
     inventory(root, result)
     return result
@@ -38,18 +96,13 @@ def mounts(root: Path, paths: list[str], previous: list[dict]) -> list[dict]:
 
 def inventory(root: Path, mounts: list[dict]) -> dict:
     packs = {}
-    style = None
     for mount in mounts:
-        pack = _manifest((root / mount["manifest"]).resolve())
+        pack = _manifest((root / mount["manifest"]).resolve(), allow_builtin=True)
         key = pack["pack_id"]
         if key != mount["pack_id"] or key in packs:
             raise ValueError(f"挂载 ID 重复或与清单不符 {key}")
-        if any(a["kind"] in _VISUAL for a in pack["assets"].values()):
-            current = (pack["grid_preset"], pack["logical_canvas"], pack["perspective"])
-            if style is not None and style != current:
-                raise ValueError(f"视觉包网格、画布或视角不一致 {key}")
-            style = current
         packs[key] = pack
+    _check_style(packs)
     if "builtin_apu" not in packs:
         raise ValueError("缺少内置包 builtin_apu")
     return packs

@@ -22,7 +22,7 @@ class Pipeline:
 
     def init(self, source, manifests):
         ws = self.ws
-        outputs = ("rounds", "mounts.json", "script.md", "draft.json", "casting.json",
+        outputs = ("rounds", "packs", "mounts.json", "script.md", "draft.json", "casting.json",
                    "script-notes.md", "fix-tickets.md", "handoff-desk.json", "timeline.json",
                    "storyboard-readout.md", "asset-requests.md", "state.json")
         if any((ws.root / name).exists() for name in outputs):
@@ -74,18 +74,34 @@ class Pipeline:
         script = self._script()
         if overrides:
             cast = ws.checked("casting.json", self.state["cast"])
+            old_mapping = dict(cast["mapping"])
             kinds = {f"{pack}:{key}": asset["kind"] for pack, data in inventory.items()
                      for key, asset in data["assets"].items()}
             for name, ref in overrides.items():
-                old = cast["mapping"].get(name)
+                old = old_mapping.get(name)
                 if old is None:
                     raise ValueError(f"未知映射 {name}")
                 if ref not in kinds or kinds.get(old) != kinds[ref]:
                     raise ValueError(f"覆写 {name} 需要已挂载的同类资产")
                 cast["mapping"][name] = ref
-                for pose in cast["states"].values():
-                    if pose["asset"] == old:
-                        pose["asset"] = ref
+            active_refs = set(cast["mapping"].values())
+            for pose_name, pose in cast["states"].items():
+                old = pose["asset"]
+                owners = [n for n, a in old_mapping.items() if a == old]
+                changed = [n for n in owners if n in overrides]
+                if not changed:
+                    continue
+                matched = [n for n in owners if pose_name == n or pose_name.startswith(n)]
+                if matched:
+                    owner = max(matched, key=len)
+                    if owner in overrides:
+                        pose["asset"] = overrides[owner]
+                elif old not in active_refs:
+                    unique_refs = {overrides[n] for n in changed}
+                    if len(unique_refs) == 1:
+                        pose["asset"] = next(iter(unique_refs))
+                    else:
+                        raise ValueError(f"状态 {pose_name} 无法确定归属，请按角色前缀区分或重选")
         else:
             context = {"script.md": script, "inventory": inventory}
             if notes:
@@ -165,24 +181,29 @@ class Pipeline:
         notes = grill.render(selected, draft, "" if draft else decision.notes)
         if decision.approve and any(t["priority"] == "P0" for t in selected["items"]):
             notes += "\n制片人明确放行，以上 P0 已豁免。\n"
-        ws.put(f"rounds/{kind}_decision_r{number}.json",
-               dict(decision=vars(decision), effective=selected))
-        ws.put(f"rounds/{kind}_effective_r{number}.md", notes)
-        ws.put("fix-tickets.md" if draft else "script-notes.md", notes)
         if decision.approve:
             if draft:
-                self.handoff(selected)
+                self.handoff(selected, decision=decision, notes=notes)
             else:
                 self._script()
+                ws.put(f"rounds/{kind}_decision_r{number}.json",
+                       dict(decision=vars(decision), effective=selected))
+                ws.put(f"rounds/{kind}_effective_r{number}.md", notes)
+                ws.put("script-notes.md", notes)
                 ws.save("SCRIPT_LOCKED")
         else:
             if draft:
                 self.direct(selected)
             else:
                 self.write(notes)
+            ws.put(f"rounds/{kind}_decision_r{number}.json",
+                   dict(decision=vars(decision), effective=selected))
+            ws.put(f"rounds/{kind}_effective_r{number}.md", notes)
+            if draft:
+                ws.put("fix-tickets.md", notes)
             self.review(draft)
 
-    def handoff(self, selected):
+    def handoff(self, selected, decision=None, notes=None):
         ws = self.ws
         ws.require("DRAFT_REVIEW")
         production = self._production()
@@ -194,14 +215,19 @@ class Pipeline:
             raise ValueError("当前候选卡带已失效，禁止移交")
         if simulator.compile(draft, base_dir=ws.root) != ws.checked("timeline.json", number):
             raise ValueError("清单或编译结果已变化，禁止移交旧场记")
+        if decision is not None and notes is not None:
+            ws.put(f"rounds/draft_decision_r{number}.json",
+                   dict(decision=vars(decision), effective=selected))
+            ws.put(f"rounds/draft_effective_r{number}.md", notes)
+            ws.put("fix-tickets.md", notes)
         # An explicit producer override is auditable and never looks like a clean pass.
         waived = [item for item in selected["items"] if item["priority"] == "P0"]
-        notes = [item for item in selected["items"] if item["priority"] == "P1"]
+        notes_list = [item for item in selected["items"] if item["priority"] == "P1"]
         ws.put("handoff-desk.json", dict(
             draft="draft.json", script="script.md", timeline="timeline.json",
             storyboard="storyboard-readout.md", tickets="fix-tickets.md",
             asset_packs=production["asset_packs"], fallbacks=production["casting.json"]["fallbacks"],
-            summary=selected["summary"], notes=notes, waived_p0=waived, revision=number))
+            summary=selected["summary"], notes=notes_list, waived_p0=waived, revision=number))
         ws.save("DONE", validation=report)
 
     def run(self, auto=False, manifests=()):

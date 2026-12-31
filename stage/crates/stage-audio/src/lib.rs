@@ -121,12 +121,12 @@ impl Fade {
         let f = delta as f32 / self.duration as f32;
         std::array::from_fn(|i| self.from[i] + (self.to[i] - self.from[i]) * f)
     }
-    fn silence(self, start: usize) -> Self {
+    fn silence(self, start: usize, duration: usize) -> Self {
         Self {
             from: self.at(start),
             to: [0.; 5],
             start,
-            duration: 96,
+            duration,
         }
     }
 }
@@ -278,11 +278,8 @@ impl Mixer {
                     }
                     "bgm_stop" => {
                         if let Some(i) = main.take() {
-                            if e["hard_cut"] == true {
-                                mixer.split(i, at, fade.silence(at), Some(at + 96));
-                            } else {
-                                mixer.clips[i].end = mixer.clips[i].end.min(at);
-                            }
+                            let len = if e["hard_cut"] == true { 96 } else { samples(150) };
+                            mixer.split(i, at, fade.silence(at, len), Some(at + len));
                         }
                     }
                     "bgm_mix" => {

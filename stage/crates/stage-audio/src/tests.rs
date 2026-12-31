@@ -197,3 +197,24 @@ fn wav_phase_and_looping_effects_cross_scene_boundaries() {
         assert_eq!(energy(&sfx[end..]), 0.);
     }
 }
+
+#[test]
+fn truncated_voice_fades_out_at_tail() {
+    let interrupted = voice("red", "声", 57);
+    let end = samples(57);
+    assert!(energy(&interrupted[..end]) > 0.);
+    assert!(interrupted[end - 1][0].abs() < 0.001);
+    assert!(interrupted[end..].iter().all(|s| *s == [0.; 2]));
+}
+
+#[test]
+fn bgm_stop_soft_fade_vs_hard_cut() {
+    let stop = json!({"duration_ms":300,"initial":{"bgm":"a:m","bgm_mix":{"gain":100,"mute_channels":[]}},
+        "events":[{"type":"bgm_stop","start_ms":50,"hard_cut":false}]});
+    let pcm = playback(json!([stop])).pcm();
+    let at = samples(50);
+    let fade_end = at + samples(150);
+    assert!(energy(&pcm[at..fade_end]) > 0.);
+    assert!(pcm[fade_end - 1][0].abs() < 0.01);
+    assert!(pcm[fade_end..].iter().all(|s| *s == [0.; 2]));
+}

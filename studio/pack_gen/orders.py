@@ -2,6 +2,7 @@
 
 import re
 
+from studio.pixel_core.palettes import PALETTES
 from studio.style_pack import GRID_PRESETS, KINDS, VIEWS, StylePack
 from .service import PackError
 from .slots import normalize_slots
@@ -80,6 +81,110 @@ def _sprite(slot, subject):
             "Fill every empty pixel, including gaps, with this exact color. Never tint the subject. "
             "No desk, table, chair, floor, ground, stairs, flower pots, furniture, cast shadow, "
             "scenery, decorations, clutter, other objects, border or sprite sheet.")
+
+
+_CJK_RE = re.compile(r"[\u3000-\u303f\u3400-\u4dbf\u4e00-\u9fff\uff00-\uffef]+")
+_BASE_NEGATIVE = (
+    "photograph, 3d render, blurry, anti-aliased, gradients, watermark, text, "
+    "typography, labels, collage, sprite sheet, multiple views"
+)
+_CUTOUT_NEGATIVE = (
+    "desk, table, chair, floor, ground, stairs, flower pots, furniture, "
+    "cast shadow, scenery, room, background clutter, border, frame, cropped"
+)
+
+
+def chroma_key_color(slot) -> str | None:
+    if not slot.get("remove_bg"):
+        return None
+    probe = " ".join(str(slot.get(k, "")) for k in ("appearance", "description", "label"))
+    if re.search(r"magenta|fuchsia|#ff00ff|品红|洋红", probe, re.I):
+        return "#00FF00"
+    return "#FF00FF"
+
+
+def _english_text(raw: str) -> str:
+    cleaned = _CJK_RE.sub(" ", raw or "")
+    cleaned = re.sub(r"\s+", " ", cleaned).strip(" ,.;:-/|")
+    return cleaned
+
+
+def _trim_words(text: str, limit: int) -> str:
+    words = text.split()
+    return " ".join(words[:limit])
+
+
+def colab_request_fields(slot, art="", perspective="side_view", scene="", *,
+                         custom_prompt=None, has_reference=False) -> tuple[str, str, str | None]:
+    """Build a compact English prompt (<77 CLIP tokens), negative_prompt and bg_color for SDXL."""
+    kind = slot["kind"]
+    bg_color = chroma_key_color(slot)
+    negatives = [_BASE_NEGATIVE]
+    if slot.get("remove_bg"):
+        negatives.append(_CUTOUT_NEGATIVE)
+    elif kind == "background":
+        negatives.append("characters, people, sprites, deep perspective, vanishing point")
+    elif kind == "tile":
+        negatives.append("border, frame, seam, isolated sprite")
+    negative_prompt = ", ".join(negatives)
+
+    note = ""
+    if custom_prompt:
+        base_prompt = slot.get("prompt", "")
+        if base_prompt and custom_prompt.startswith(base_prompt):
+            note = _english_text(custom_prompt[len(base_prompt):])
+        else:
+            stripped = re.sub(r"\b(?:Subject only|Artwork)\s+in\s+\S+\s+palette:.*", "", custom_prompt, flags=re.I | re.S)
+            stripped = _english_text(stripped)
+            if bg_color:
+                name = "green" if bg_color == "#00FF00" else "magenta"
+                prefix = f"pixel art, single isolated sprite, solid {bg_color} {name} chroma key background"
+                if has_reference:
+                    prefix += ", same character new pose"
+                if "chroma key" not in stripped.lower():
+                    stripped = f"{prefix}, {stripped}" if stripped else prefix
+            return _trim_words(stripped, 55), negative_prompt, bg_color
+
+    view = "top-down view" if perspective == "top_down" else "side view"
+    raw_desc = _english_text(slot.get("description", ""))
+    subject = raw_desc or slot.get("id", "sprite").replace("_", " ")
+    raw_art = _trim_words(_english_text(art), 8)
+
+    parts = []
+    if bg_color:
+        name = "green" if bg_color == "#00FF00" else "magenta"
+        parts.append(f"pixel art, single isolated sprite, solid {bg_color} {name} chroma key background")
+        if has_reference:
+            parts.append("same character new pose")
+        parts.append(view)
+        if kind == "character":
+            raw_app = _english_text(slot.get("appearance", ""))
+            if raw_app and raw_app != _english_text(slot.get("label", "")):
+                subject = f"{raw_app}, {subject}"
+            state = _english_text(slot.get("state", ""))
+            if state:
+                subject = f"{subject}, {state} pose"
+        parts.append(_trim_words(subject, 16))
+        parts.append("centered, thick dark outline")
+    elif kind == "background":
+        parts.append(f"pixel art, {view}, empty 2d background")
+        raw_scene = _english_text(scene)
+        if raw_scene:
+            parts.append(_trim_words(raw_scene, 10))
+        parts.append(_trim_words(subject, 14))
+        parts.append("walkable lower third, flat color blocks")
+    elif kind == "tile":
+        parts.append(f"pixel art, {view}, seamless repeating tile")
+        parts.append(_trim_words(subject, 16))
+    else:
+        parts.append(f"pixel art, {view}, full bleed overlay")
+        parts.append(_trim_words(subject, 16))
+
+    if note:
+        parts.append(_trim_words(note, 10))
+    if raw_art:
+        parts.append(raw_art)
+    return _trim_words(", ".join(parts), 55), negative_prompt, bg_color
 
 
 def _prompt(slot, art, look, scene=""):
@@ -216,6 +321,34 @@ _COLUMNS = {
 _KINDS_BY_NAME = dict(zip(("背景", "角色", "道具", "特效", "遮罩", "图标", "界面", "瓦片"), KINDS))
 
 
+def _parse_style_meta(markdown):
+    style = {}
+    title = None
+    for line in markdown.splitlines():
+        if "|" in line:
+            continue
+        stripped = line.strip()
+        if title is None and stripped.startswith("#"):
+            heading = stripped.lstrip("#").strip()
+            match = re.search(r"·\s*(.+?)\s*·\s*风格\s+", heading)
+            if match:
+                title = match.group(1).strip()
+        style_match = re.search(r"风格\s+([a-z0-9_]+)\s*/\s*([a-z0-9_]+)\s*/\s*([a-z0-9_]+)", stripped, re.I)
+        if style_match:
+            grid, view, palette = (s.lower() for s in style_match.groups())
+            if grid in GRID_PRESETS:
+                style.setdefault("grid_preset", grid)
+            if view in VIEWS:
+                style.setdefault("perspective", view)
+            if palette in PALETTES:
+                style.setdefault("palette", palette)
+        for key, valid in (("grid_preset", GRID_PRESETS), ("perspective", VIEWS), ("palette", PALETTES)):
+            m = re.search(rf"\b{key}\s*[:：]\s*([a-z0-9_]+)", stripped, re.I)
+            if m and m.group(1).lower() in valid:
+                style.setdefault(key, m.group(1).lower())
+    return title, style
+
+
 def markdown_order(markdown):
     """Parse GFM request tables by column name, including escaped vertical bars."""
     rows, columns = [], None
@@ -252,4 +385,8 @@ def markdown_order(markdown):
         rows.append(record)
     if not rows:
         raise PackError("未找到包含 id 或 label、kind 的 Markdown 需求表")
-    return {"prompt": "剧场素材缺口单", "slots": rows}
+    title, style = _parse_style_meta(markdown)
+    order = {"prompt": title or "剧场素材缺口单", "slots": rows}
+    if style:
+        order["style_pack"] = style
+    return order

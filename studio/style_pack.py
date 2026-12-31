@@ -4,7 +4,7 @@ import hashlib
 import re
 from dataclasses import asdict, dataclass
 
-from studio.pixel_core.core import PALETTES, load_palette
+from studio.pixel_core.palettes import PALETTES, load_palette
 
 KINDS = ("background", "character", "prop", "vfx", "overlay", "icon", "ui", "tile")
 VIEWS = {"side_view": "orthographic side view", "top_down": "orthographic top-down view"}

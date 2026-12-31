@@ -72,7 +72,18 @@ impl Mixer {
             };
             let end = stop.min(begin + samples(l.end_ms)).min(start + sound.len());
             if start < end {
-                self.add(sound, start, end, 0, Fade::FULL);
+                let fade = if end < start + sound.len() {
+                    let tail = (end - start).min(72);
+                    Fade {
+                        from: [1.; 5],
+                        to: [0.; 5],
+                        start: end - tail,
+                        duration: tail.saturating_sub(1),
+                    }
+                } else {
+                    Fade::FULL
+                };
+                self.add(sound, start, end, 0, fade);
                 *last = Some(start);
             }
         }

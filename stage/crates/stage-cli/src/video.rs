@@ -1,8 +1,10 @@
 use super::{read, Encoder};
 use anyhow::{bail, ensure, Context, Result};
-use stage_core::Timeline;
+use stage_core::{FramePlan, Timeline};
 use stage_gpu::{FrameRenderer, Renderer};
 use std::{
+    collections::BTreeSet,
+    fs,
     io::Write,
     path::Path,
     process::{Command, Stdio},
@@ -64,14 +66,26 @@ impl Raster {
     }
 }
 
-const HW: [&str; 5] = [
-    "h264_nvenc",
-    "h264_videotoolbox",
-    "h264_qsv",
-    "h264_amf",
-    "h264_vaapi",
-];
+#[cfg(target_os = "windows")]
+const HW: &[&str] = &["h264_nvenc", "h264_qsv", "h264_amf"];
+#[cfg(target_os = "macos")]
+const HW: &[&str] = &["h264_videotoolbox"];
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+const HW: &[&str] = &["h264_nvenc", "h264_qsv", "h264_vaapi"];
 const X264: &str = "libx264";
+
+fn exact_palette(colors: &BTreeSet<[u8; 3]>) -> [u8; 256 * 4] {
+    let mut table = [0u8; 256 * 4];
+    let fill = colors.iter().next().copied().unwrap_or([0, 0, 0]);
+    for i in 0..256 {
+        let rgb = colors.iter().nth(i).copied().unwrap_or(fill);
+        table[i * 4] = rgb[0];
+        table[i * 4 + 1] = rgb[1];
+        table[i * 4 + 2] = rgb[2];
+        table[i * 4 + 3] = 255;
+    }
+    table
+}
 
 fn ffmpeg() -> Command {
     let mut cmd = Command::new("ffmpeg");
@@ -104,7 +118,8 @@ fn probe() -> Result<(Vec<&'static str>, Vec<&'static str>)> {
     ensure!(listing.status.success(), "ffmpeg encoder listing failed");
     let text = String::from_utf8_lossy(&listing.stdout);
     let installed: Vec<_> = HW
-        .into_iter()
+        .iter()
+        .copied()
         .filter(|codec| {
             text.lines()
                 .any(|l| l.split_whitespace().nth(1) == Some(*codec))
@@ -194,6 +209,14 @@ impl<'a> Clip<'a> {
         ]);
         cmd
     }
+    fn plan(&self, index: u64) -> FramePlan {
+        if self.start == 0 {
+            self.timeline.frame(index, self.fps)
+        } else {
+            self.timeline
+                .at(self.start + (index as u128 * 1000 / self.fps as u128) as u64)
+        }
+    }
     fn pipe(&mut self, cmd: &mut Command) -> Result<()> {
         let mut child = cmd.stdin(Stdio::piped()).spawn().context("start ffmpeg")?;
         // Close stdin and reap on every render/write failure too.
@@ -201,12 +224,7 @@ impl<'a> Clip<'a> {
             let mut pipe = child.stdin.take().context("open ffmpeg pipe")?;
             let mut reader = read(self.base);
             for index in 0..self.frames {
-                let plan = if self.start == 0 {
-                    self.timeline.frame(index, self.fps)
-                } else {
-                    self.timeline
-                        .at(self.start + (index as u128 * 1000 / self.fps as u128) as u64)
-                };
+                let plan = self.plan(index);
                 let rgba = self.renderer.render(&plan, 1, &mut reader)?;
                 pipe.write_all(&rgba).context("feed ffmpeg")?;
             }
@@ -218,21 +236,40 @@ impl<'a> Clip<'a> {
         Ok(())
     }
     pub fn gif(&mut self, raster: Raster, out: &Path) -> Result<()> {
-        // Two passes bound memory independently of clip length. Resizing an
-        // indexed frame can requantize colors, so scale before paletteuse.
+        // Build an exact 256-entry palette when the clip uses <= 256 unique RGB
+        // colors to prevent FFmpeg palettegen from drifting dark tones.
         let palette = tempfile::NamedTempFile::new()?.into_temp_path();
-        self.pipe(
-            self.input("")
-                .args([
-                    "-vf",
-                    "palettegen=reserve_transparent=0",
-                    "-f",
-                    "rawvideo",
-                    "-pix_fmt",
-                    "rgba",
-                ])
-                .arg(&palette),
-        )?;
+        let mut colors = BTreeSet::new();
+        let mut reader = read(self.base);
+        for index in 0..self.frames {
+            let plan = self.plan(index);
+            let rgba = self.renderer.render(&plan, 1, &mut reader)?;
+            for px in rgba.as_chunks::<4>().0 {
+                colors.insert([px[0], px[1], px[2]]);
+                if colors.len() > 256 {
+                    break;
+                }
+            }
+            if colors.len() > 256 {
+                break;
+            }
+        }
+        if colors.len() <= 256 {
+            fs::write(&palette, exact_palette(&colors))?;
+        } else {
+            self.pipe(
+                self.input("")
+                    .args([
+                        "-vf",
+                        "palettegen=reserve_transparent=0",
+                        "-f",
+                        "rawvideo",
+                        "-pix_fmt",
+                        "rgba",
+                    ])
+                    .arg(&palette),
+            )?;
+        }
         let graph = format!(
             "[0:v]{},format=bgra[scaled];[scaled][1:v]paletteuse=dither=none",
             raster.scale()

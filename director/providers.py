@@ -39,7 +39,7 @@ def _settings(prefix):
                     raise ValueError(f".env 中的 {entry[1]} 引号不匹配")
                 value = quoted[2]
             else:
-                value = re.split(r"\s+#", value, 1)[0]
+                value = re.split(r"\s+#", value, maxsplit=1)[0]
             settings[entry[1]] = value
     settings.update({k: v for k, v in os.environ.items() if k.startswith(prefix + "_")})
     return settings

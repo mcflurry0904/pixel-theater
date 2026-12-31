@@ -67,4 +67,5 @@ pixel-theater/
 * **运行态编剧模块规范**：`director/prompts/writer.md`
 * **运行态导演模块规范**：`director/prompts/director.md`
 * **运行态审片裁判规范**：`director/prompts/critic.md`
-* **卡带与资产清单 Schema**：`protocol/`（后续冻结后生效）
+* **卡带与资产清单 Schema**：`protocol/`（已冻结 v0.1.1，纯标准库零三方依赖）
+* **当前模块状态**：`protocol/` v0.1.1 已冻结；`director/` 已实现五角色（`writer`、`script_critic`、`casting`、`director`、`critic`）与 `director/SPEC.md`；`studio/asset_lib/`（DB/S3）降级为完全可选的休眠模块；`desk/` 暂缓；`stage/` 为 Rust/WGPU+WASM 零扫描线纯净放映引擎。

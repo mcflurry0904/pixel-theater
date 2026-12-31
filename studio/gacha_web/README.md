@@ -7,7 +7,13 @@ python3 -m pip install -r studio/gacha_web/requirements.txt
 python3 -m studio.gacha_web --host 127.0.0.1 --port 8765
 ```
 
-打开 [本机工作台](http://127.0.0.1:8765/)。默认监听 `0.0.0.0:8765`，可信网络可用该地址。服务没有登录认证，可访问的人可以查看素材和使用已配置的生图额度。请勿直接暴露到公网。使用单个工作进程，任务进度在内存中，批次文件保存在 `studio/runs/`。
+打开 [本机工作台](http://127.0.0.1:8765/)。默认仅监听 `127.0.0.1:8765`。服务没有登录认证，请勿直接暴露到公网。使用单个工作进程，任务进度在内存中，批次文件保存在 `studio/runs/`。
+
+无头导出解包目录（供 `director` 直接挂载）可运行：
+
+```sh
+python -m studio.gacha_web.export <run_id> --out-dir <dir>
+```
 
 ## 一次完整操作
 

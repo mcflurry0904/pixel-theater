@@ -50,7 +50,7 @@ def _compile(path, output):
         if output.exists() and any(output.samefile(source) for source in inputs):
             print(f"拒绝覆盖输入文件 {output}", file=sys.stderr)
             return 1
-        output.write_text(data, encoding="utf-8")
+        output.write_text(data, encoding="utf-8", newline="\n")
     except (OSError, ValueError) as exc:
         print(f"无法写入 {output}，{exc}", file=sys.stderr)
         return 1

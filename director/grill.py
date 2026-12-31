@@ -13,16 +13,26 @@ _PARAMETERS = re.compile(
     r'\d+\s*(?:px|像素|[x×]\s*\d+)|镜头[^，。\n]{0,10}\d+(?:\.\d+)?\s*倍|'
     r'[\[(（]\s*-?\d+(?:\.\d+)?\s*[,，]\s*-?\d+(?:\.\d+)?\s*[\])）]|'
     r'(?:position|zoom|\b[xy])["\']?\s*[:=：]\s*[-\d\[]', re.ASCII | re.I)
+_SOURCE_FORBIDDEN = re.compile(
+    r'\b(?:pack_id|asset_id|asset_packs|logical_canvas|logical_size|at_ms|duration_ms|'
+    r'camera\.zoom|pixel_snap|safe_height|voice_blip|grid_preset)\b|'
+    r'manifest\.json|builtin_apu:[\w.-]+',
+    re.ASCII | re.I,
+)
 _CHANNEL = re.compile(r"\[(live|spotlight|overlay)\]", re.I)
 
 
 def blind(text, *, source=False):
+    if source:
+        if _SOURCE_FORBIDDEN.search(text):
+            raise ValueError("盲写材料含库存引用或工程参数，请移除后重试")
+        return text
     # Preserve numeric times and scores, and the colon introducing a dramatic cue.
     material = re.sub(r"\[(BGM|SFX|Cut-in|静音|状态[+-]|道具[+-]):", r"[\1：", text, flags=re.I)
     asset = any(re.search(r"[A-Za-z]", ref[0]) for ref in _REFERENCE.finditer(material))
     if asset or _PARAMETERS.search(material):
         raise ValueError("盲写材料含库存引用或工程参数，请移除后重试")
-    if not source and re.search(r"\d+\s*(?:ms\b|毫秒)", material, re.ASCII | re.I):
+    if re.search(r"\d+\s*(?:ms\b|毫秒)", material, re.ASCII | re.I):
         raise ValueError("剧本及补刀禁写毫秒时间轴，句内停顿请使用 [p=<ms>]")
     return text
 

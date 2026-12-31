@@ -116,6 +116,14 @@ fn wav(timeline: &Timeline, base: &Path, path: &Path) -> Result<()> {
     Ok(())
 }
 
+fn output_parent(path: &Path) -> Result<&Path> {
+    ensure!(path.file_name().is_some(), "missing output filename");
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => Ok(dir),
+        _ => Ok(Path::new(".")),
+    }
+}
+
 impl Cli {
     fn run(&self) -> Result<()> {
         let output = match self {
@@ -154,7 +162,7 @@ impl Cli {
         let logical = timeline.size.map(|n| n as u32);
         ensure!(logical.iter().all(|n| *n > 0), "empty canvas");
         // Publish atomically only once the complete output is ready.
-        let parent = output.out.parent().context("missing output filename")?;
+        let parent = output_parent(&output.out)?;
         fs::create_dir_all(parent)?;
         let temp = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
         match *self {
@@ -234,5 +242,12 @@ mod tests {
         }
         let cmd = "stage-cli render-mp4 t --out o --width 1200 --height 600 --encoder hw";
         assert!(Cli::try_parse_from(cmd.split_whitespace()).is_ok());
+    }
+
+    #[test]
+    fn bare_filename_normalizes_parent_to_dot() {
+        assert_eq!(output_parent(Path::new("frame.png")).unwrap(), Path::new("."));
+        assert_eq!(output_parent(Path::new("dir/frame.png")).unwrap(), Path::new("dir"));
+        assert!(output_parent(Path::new("/")).is_err());
     }
 }

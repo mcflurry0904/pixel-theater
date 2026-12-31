@@ -11,12 +11,11 @@ from zipfile import ZipFile
 
 from PIL import Image
 
-from studio.asset_lib import read_pack
 from studio.pack_gen.media import certify
 from studio.pack_gen.orders import compile_order
 from studio.pack_gen.service import PackError
 
-from .export import atlas, pack
+from .export import atlas, export_dir, pack
 
 
 class ExportV2Tests(unittest.TestCase):
@@ -53,6 +52,7 @@ class ExportV2Tests(unittest.TestCase):
         self.selected = dict.fromkeys((s["id"] for s in self.spec["slots"]), 1)
 
     def test_round_trip_custom_palette_animation_and_all_non_generated_sources(self):
+        from studio.asset_lib import read_pack
         path = pack(self.run, self.selected, {})
         manifest, records = read_pack(path)
         self.assertEqual(manifest["order_version"], 2)
@@ -178,6 +178,56 @@ class ExportV2Tests(unittest.TestCase):
         with self.assertRaisesRegex(PackError, "SHA-256"):
             pack(self.run, self.selected, {})
         self.assertFalse(list(self.output.glob("*.zip")))
+
+    def test_supplemental_pack_exports_preset_canvas_and_mounts_with_background(self):
+        from protocol import simulator, validator
+
+        out_dir = export_dir(self.run, self.run.parent / "supplemental_pack")
+        manifest = json.loads((out_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertIsNone(manifest["background"])
+        self.assertEqual(manifest["canvas_size"], {"width": 240, "height": 135})
+
+        bg_manifest = {
+            "run_id": "bg", "pack_id": "bg_pack", "prompt": "room", "style": "clean",
+            "perspective": "side_view", "palette": "pico8", "palette_id": "pico8",
+            "palette_colors": ["#000000"], "palette_path": "palette.json",
+            "position_space": "bottom anchor", "canvas_size": {"width": 240, "height": 135},
+            "background": "room", "draw_order": ["room"], "grid_preset": "crisp",
+            "slots": {
+                "room": {
+                    "kind": "background", "label": "room", "description": "room",
+                    "path": "assets/room.pixel.png", "sha256": "0" * 64,
+                    "logical_size": {"width": 240, "height": 135},
+                    "anchor": {"x": 120, "y": 135}, "position": {"x": 120, "y": 135},
+                    "source": {"source_type": "imported"},
+                    "qa": {"passed": True, "logical_size": {"width": 240, "height": 135},
+                           "anchor": {"x": 120, "y": 135}},
+                }
+            },
+        }
+        bg_dir = self.run.parent / "bg_pack"
+        bg_dir.mkdir()
+        (bg_dir / "manifest.json").write_text(json.dumps(bg_manifest), encoding="utf-8")
+
+        cartridge = {
+            "version": "0.1.1",
+            "asset_packs": [
+                {"pack_id": "bg_pack", "manifest": "bg_pack/manifest.json"},
+                {"pack_id": manifest["pack_id"], "manifest": "supplemental_pack/manifest.json"},
+            ],
+            "stage": {
+                "grid_preset": "crisp", "logical_canvas": [240, 135],
+                "perspective": "side_view", "pixel_snap": True,
+            },
+            "scenes": [{
+                "id": "s1", "background": "bg_pack:room", "entities": [],
+                "beats": [{"id": "b1", "channel": "live", "events": []}],
+            }],
+        }
+        report = validator.validate(cartridge, base_dir=self.run.parent)
+        self.assertTrue(report["ok"], report["errors"])
+        timeline = simulator.compile(cartridge, base_dir=self.run.parent)
+        self.assertIn(f"{manifest['pack_id']}:flame_001", timeline["assets"])
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ from studio.pack_gen.service import PackError
 from studio.pack_gen.slots import validate_size
 from studio.pixel_core.core import SCALE, tile_check, verify_files
 from studio.pixel_core.sheets import build_sheet
+from studio.style_pack import GRID_PRESETS
 
 from .runs import SAFE_NAME, candidates, load_run, pixel_file, safe_file, with_qa
 
@@ -94,12 +95,15 @@ def _selection(directory, selected, positions, stage):
                    or any(type(v) is not int for v in p.values()) for p in positions.values())):
         raise PackError("请为每个槽位各选一张候选图，并仅调整前景整数坐标")
     palette = rgb_palette(spec)
+    canvas = layout["size"]
+    if layout["background"] is None and spec.get("grid_preset") in GRID_PRESETS:
+        canvas = GRID_PRESETS[spec["grid_preset"]]["background"]
     manifest = {
         "run_id": directory.name, "prompt": spec["prompt"], "style": spec["style"],
         "perspective": spec["perspective"], "palette": spec["palette"], "palette_id": spec["palette_id"],
         "palette_colors": spec["palette_colors"], "palette_path": "palette.json",
         "position_space": "bottom anchor in logical pixels from top left, +x right, +y down",
-        "canvas_size": dict(zip(("width", "height"), layout["size"])),
+        "canvas_size": dict(zip(("width", "height"), canvas)),
         "background": layout["background"], "draw_order": layout["draw_order"], "slots": {},
     }
     for key in ("order_version", "grid_preset", "style_pack", "art_direction", "scene_context"):
@@ -201,3 +205,92 @@ def pack(directory, selected, positions):
 
 def atlas(directory, selected, positions):
     return _publish(directory, selected, positions, sheet=True)
+
+
+def default_selection(directory):
+    spec, meta = load_run(Path(directory))
+    by_slot = {}
+    for entry in candidates(spec, meta):
+        by_slot.setdefault(entry["slot"], []).append(entry)
+    recorded = meta.get("selected") or {}
+    chosen = {}
+    for slot in spec["slots"]:
+        key = slot["id"]
+        entries = by_slot.get(key, [])
+        pick = next((e for e in entries if e.get("pixel_path") == recorded.get(key)), None)
+        if pick is None:
+            pick = next((e for e in entries if (e.get("qa") or {}).get("passed")), None)
+        if pick is None:
+            raise PackError(f"槽位 {key} 没有合格候选图")
+        chosen[key] = pick["index"]
+    return chosen
+
+
+def export_dir(directory, out_dir, selected=None, positions=None, *, sheet=False, force=False):
+    import shutil
+
+    directory = Path(directory)
+    target = Path(out_dir)
+    if any(p.is_symlink() for p in (target, *target.parents)):
+        raise PackError("导出目标目录不能为符号链接")
+    if target.exists() and any(target.iterdir()) and not force:
+        raise PackError("导出目标目录非空，请另选目录或指定 --force")
+    if selected is None:
+        selected = default_selection(directory)
+    positions = {} if positions is None else positions
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
+        stage = Path(tmp)
+        document, palette = _selection(directory, selected, positions, stage)
+        if sheet:
+            _atlas(stage, document, palette)
+            members = ["spritesheet.png"]
+            index = "atlas.json"
+        else:
+            members = [v["path"] for v in document["slots"].values()]
+            index = "manifest.json"
+        digest = hashlib.sha256(_json(document)).hexdigest()
+        document["pack_id"] = f"{directory.name[:128]}_{digest}"
+        (stage / index).write_bytes(_json(document))
+        (stage / "palette.json").write_bytes(_json(document["palette_colors"]))
+        target.mkdir(parents=True, exist_ok=True)
+        for name in [*members, "palette.json", index]:
+            dest = target / name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(stage / name, dest)
+    return target
+
+
+def main(argv=None):
+    import argparse
+
+    parser = argparse.ArgumentParser(prog="python -m studio.gacha_web.export", description="无头导出素材包")
+    parser.add_argument("run", help="批次 ID 或批次目录路径")
+    parser.add_argument("--runs", type=Path, default=Path(__file__).resolve().parents[1] / "runs")
+    parser.add_argument("--out-dir", type=Path, help="解包导出目标目录")
+    parser.add_argument("--zip", action="store_true", help="输出 ZIP 压缩包")
+    parser.add_argument("--atlas", action="store_true", help="导出精灵图集")
+    parser.add_argument("--select", action="append", default=[], metavar="SLOT=INDEX")
+    parser.add_argument("--force", action="store_true", help="允许写入非空目标目录")
+    args = parser.parse_args(argv)
+
+    run_path = Path(args.run)
+    directory = run_path if run_path.is_dir() else args.runs / args.run
+    if not directory.is_dir():
+        raise SystemExit(f"export: 找不到批次 {directory}")
+    selected = default_selection(directory)
+    for item in args.select:
+        key, sep, idx = item.partition("=")
+        if not sep or not key or not idx.isdigit() or int(idx) < 1:
+            raise SystemExit("export: --select 格式应为 SLOT=INDEX（正整数）")
+        selected[key] = int(idx)
+    if args.zip:
+        result = _publish(directory, selected, {}, sheet=args.atlas)
+    else:
+        dest = args.out_dir or (directory / "export" / ("atlas" if args.atlas else "pack"))
+        result = export_dir(directory, dest, selected, {}, sheet=args.atlas, force=args.force)
+    print(result)
+
+
+if __name__ == "__main__":
+    main()

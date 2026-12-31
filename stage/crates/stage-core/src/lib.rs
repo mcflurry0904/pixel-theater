@@ -242,13 +242,13 @@ impl Timeline {
                 "transition_out"
             }];
             let len = ms(&trans["duration_ms"]);
-            if len > 0 {
-                let covered = if incoming {
-                    clock.start_ms - time_ms
-                } else {
-                    time_ms - clock.start_ms - duration
-                };
-                plan.transition(trans, (covered.min(len) * 256 / len) as i32);
+            let covered = if incoming {
+                clock.start_ms - time_ms
+            } else {
+                time_ms - clock.start_ms - duration
+            };
+            if let Some(progress) = (covered.min(len) * 256).checked_div(len) {
+                plan.transition(trans, progress as i32);
             }
         }
         plan

@@ -101,6 +101,6 @@ def plan_order(client, concept, style_pack=None, candidates=2):
 
 def plan(client, concept, perspective, palette, colors, candidates, grid_preset=DEFAULT_GRID):
     """Compatibility adapter for callers of the original Python API."""
-    from studio.pixel_core.core import PALETTES
+    from studio.pixel_core.palettes import PALETTES
     look = StylePack(palette if palette in PALETTES else colors, perspective, grid_preset)
     return compile_order(plan_order(client, concept, look, candidates))

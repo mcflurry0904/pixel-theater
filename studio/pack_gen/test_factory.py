@@ -24,7 +24,7 @@ from studio.style_pack import StylePack, palette_id
 from .__main__ import arguments
 from .colab_worker import create_app
 from .media import import_png
-from .orders import compile_order, markdown_order
+from .orders import colab_request_fields, compile_order, markdown_order
 from .pipeline import master_path, produce, run
 from .planner import plan_order
 from .providers import ImageRequest
@@ -358,9 +358,85 @@ class ColabSizeTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)
         frame = calls[0]
         self.assertEqual(frame.size, (768, 256))
-        self.assertEqual(frame.getpixel((10, 120)), (255, 255, 255))
-        self.assertEqual(frame.getpixel((260, 5)), (255, 255, 255))
+        # All corners of the 4x4 reference are opaque red except (0,0) which is transparent,
+        # so corner median RGB is (255, 0, 0) instead of hardcoded white.
+        self.assertEqual(frame.getpixel((10, 120)), (255, 0, 0))
+        self.assertEqual(frame.getpixel((260, 5)), (255, 0, 0))
         self.assertEqual(frame.getpixel((384, 128)), (255, 0, 0))
+
+    @unittest.skipUnless(importlib.util.find_spec("fastapi"), "Colab worker dependency")
+    def test_worker_uses_bg_color_negative_prompt_and_returns_503_on_oom(self):
+        from .colab_worker import OOMError
+
+        transparent = Image.new("RGBA", (8, 8), (0, 0, 0, 0))
+        transparent.putpixel((4, 4), (10, 20, 30, 255))
+        buf = io.BytesIO()
+        transparent.save(buf, format="PNG")
+        seen = {}
+
+        def render(prompt, width, height, seed, ref, negative_prompt=None):
+            seen["ref"] = ref
+            seen["negative_prompt"] = negative_prompt
+            if "trigger_oom" in prompt:
+                raise OOMError("oom")
+            return ref
+
+        async def check():
+            app = create_app(render, "worker-test-token")
+            payload = {
+                "prompt": "pixel art", "negative_prompt": "desk, floor",
+                "bg_color": "#FF00FF", "width": 512, "height": 512, "seed": 1,
+                "reference_b64": base64.b64encode(buf.getvalue()).decode(),
+            }
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         headers={"Authorization": "Bearer worker-test-token"},
+                                         base_url="http://localhost") as client:
+                ok = await client.post("/generate", json=payload)
+                self.assertEqual(ok.status_code, 200)
+                bad_bg = await client.post("/generate", json={**payload, "bg_color": "magenta"})
+                self.assertEqual(bad_bg.status_code, 422)
+                oom = await client.post("/generate", json={**payload, "prompt": "trigger_oom"})
+                self.assertEqual(oom.status_code, 503)
+
+        asyncio.run(check())
+        self.assertEqual(seen["negative_prompt"], "desk, floor")
+        self.assertEqual(seen["ref"].getpixel((0, 0)), (255, 0, 255))
+
+    def test_colab_compact_prompt_and_markdown_style_inheritance(self):
+        from director import assets as director_assets
+
+        slot = {"id": "hero_idle", "kind": "character", "label": "小勇者",
+                "appearance": "小勇者", "description": "hero standing with sword",
+                "state": "idle", "remove_bg": True}
+        prompt, negative, bg = colab_request_fields(slot, art="warm light", perspective="side_view")
+        self.assertEqual(bg, "#FF00FF")
+        self.assertLessEqual(prompt.split().index("chroma"), 20)
+        self.assertIn("#FF00FF", prompt)
+        self.assertNotIn("小勇者", prompt)
+        self.assertNotRegex(prompt, r"#[0-9a-fA-F]{6}.*#[0-9a-fA-F]{6}")
+        self.assertIn("desk", negative)
+        self.assertIn("furniture", negative)
+
+        # Missing token & 401 guidance
+        with patch.dict(os.environ, {"COLAB_WEBHOOK_URL": "https://worker.test/generate"}, clear=True):
+            with self.assertRaisesRegex(PackError, "COLAB_WEBHOOK_TOKEN"):
+                from .providers import Colab
+                with httpx.Client() as c:
+                    Colab(c)
+
+        # director -> studio markdown style inheritance
+        inv = {"art": {"grid_preset": "retro", "perspective": "top_down",
+                       "palette_id": "pico8", "logical_canvas": [160, 90], "assets": {}}}
+        md = director_assets.requests_markdown(
+            [{"id": "key", "kind": "prop", "label": "钥匙", "description": "gold key", "logical_size": [12, 12]}],
+            "试演", inv,
+        )
+        order = markdown_order(md)
+        self.assertEqual(order["style_pack"], {"grid_preset": "retro", "perspective": "top_down", "palette": "pico8"})
+        self.assertEqual(order["prompt"], "试演")
+        spec = compile_order(order)
+        self.assertEqual(spec["grid_preset"], "retro")
+        self.assertEqual(spec["palette_id"], "pico8")
 
 
 class ProductionTests(unittest.TestCase):
@@ -489,7 +565,8 @@ class ProductionTests(unittest.TestCase):
             references.append(base64.b64decode(body["reference_b64"]))
             return httpx.Response(200, content=self.red.read_bytes(), headers={"X-Model-Id": "test"})
 
-        with patch.dict(os.environ, COLAB_WEBHOOK_URL="https://worker.test/generate"), \
+        with patch.dict(os.environ, {"COLAB_WEBHOOK_URL": "https://worker.test/generate",
+                                     "COLAB_WEBHOOK_TOKEN": "test-worker"}), \
                 httpx.Client(transport=httpx.MockTransport(respond)) as channel:
             directory = produce(order, imports=imports, runs=self.runs, provider="colab", budget=2,
                                 client=channel, progress=lambda *args: events.append(args))

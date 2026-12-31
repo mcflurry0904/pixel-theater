@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from studio.pixel_core.core import PALETTES
+from studio.pixel_core.palettes import PALETTES
 from studio.style_pack import GRID_PRESETS, KINDS, VIEWS
 
 from . import database, storage

@@ -35,8 +35,8 @@ python3 -m studio.pack_gen --requests studio/pack_gen/examples/asset-requests.md
 | kind | crisp（默认） | retro |
 | --- | --- | --- |
 | background / overlay | 240×135 | 160×90 |
-| character | 64×64 | 48×48 |
-| prop | 20×20 | 12×12 |
+| character | 40×40 | 28×28 |
+| prop | 16×16 | 12×12 |
 | vfx | 48×48 | 32×32 |
 | icon / tile | 32×32 | 16×16 |
 | ui | 96×32 | 64×24 |
@@ -88,7 +88,7 @@ directory = produce(order, import_only=True, budget=0)
 | 提示词拆解（仅文本下单） | `VOLCENGINE_API_KEY` | 火山方舟 `doubao-seed-2-2-turbo-261215`，可用 `VOLCENGINE_PLANNER_MODEL` 指定兼容 JSON 输出的模型 |
 | `--provider volc`（默认） | `VOLCENGINE_API_KEY` | `doubao-seedream-4-0-20260415`，可用 `VOLCENGINE_IMAGE_MODEL` 指定兼容 Seedream 4.x 的模型或推理接入点。需要生图权限 |
 | `--provider hf` | `HF_TOKEN_FOR_CODEX` | Hugging Face Inference Providers 经 HF Router 调用 fal-ai 的 `black-forest-labs/FLUX.1-schnell`，令牌需要 Inference Providers 权限 |
-| `--provider colab` | `COLAB_WEBHOOK_URL`，配套脚本还需要 `COLAB_WEBHOOK_TOKEN` | SDXL + Pixel Art XL LoRA，支持图生图，见下文 |
+| `--provider colab` | `COLAB_WEBHOOK_URL`、`COLAB_WEBHOOK_TOKEN`（必填） | SDXL + Pixel Art XL LoRA，支持图生图、精简英文提示词（chroma key 前置 25 tokens 内）、`negative_prompt` 与 `bg_color` 幕布填充，见下文 |
 
 ## 在 Colab 启动 Webhook
 

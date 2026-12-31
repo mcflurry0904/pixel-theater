@@ -13,7 +13,7 @@ from PIL import Image, ImageDraw
 from studio.pixel_core.core import SCALE
 from . import inventory
 from .media import certify, import_png, local_file, pixel_core, sha256
-from .orders import compile_order
+from .orders import colab_request_fields, compile_order
 from .providers import PROVIDERS, ImageRequest
 from .service import PackError
 from .slots import layout_for, shadow_rows
@@ -107,17 +107,32 @@ def master_path(directory, meta, layout, key):
     return path
 
 
-def generate(provider, directory, entry, slot, prompt, seed, reference):
+def generate(provider, directory, entry, slot, prompt, seed, reference, *, spec=None):
     if reference and not provider.supports_reference:
         raise PackError("该通道不支持主参考图派生，请使用 volc 或 colab")
     if reference:
         entry["reference_sha256"] = sha256(reference.read_bytes())
-    if reference and not prompt.startswith(REFERENCE_DIRECTIVE):
+    negative_prompt = None
+    bg_color = None
+    if getattr(provider, "compact_prompt", False):
+        spec = spec or {}
+        prompt, negative_prompt, bg_color = colab_request_fields(
+            slot,
+            art=spec.get("art_direction", ""),
+            perspective=spec.get("perspective", "side_view"),
+            scene=spec.get("scene_context", ""),
+            custom_prompt=prompt if prompt != slot.get("prompt") else None,
+            has_reference=reference is not None,
+        )
+    elif reference and not prompt.startswith(REFERENCE_DIRECTIVE):
         prompt = REFERENCE_DIRECTIVE + prompt
     entry.update(prompt=prompt, requested_seed=seed, source_type="generated",
                  reference_path=reference.relative_to(directory).as_posix() if reference else None)
     start = monotonic()
-    result = provider.generate(ImageRequest(prompt, tuple(slot["logical_size"]), seed, reference))
+    result = provider.generate(ImageRequest(
+        prompt, tuple(slot["logical_size"]), seed, reference,
+        negative_prompt=negative_prompt, bg_color=bg_color,
+    ))
     entry.update(model=result.model, seed=result.seed, generation_seconds=elapsed(start))
     return result.content
 
@@ -213,7 +228,7 @@ def produce(order, *, runs=STUDIO / "runs", provider="volc", candidates=None, se
                         entry["provider"] = provider
                         ref = master_path(directory, meta, layout, key) if channel.supports_reference else None
                         content = generate(channel, directory, entry, slot, slot["prompt"],
-                                           (seed + len(meta["candidates"]) - 1) % 2**31, ref)
+                                           (seed + len(meta["candidates"]) - 1) % 2**31, ref, spec=spec)
                     elif source == "imported":
                         entry["filename"] = Path(str(value).split("!")[-1]).name
                         content = import_png(value)

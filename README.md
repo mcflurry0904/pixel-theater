@@ -2,7 +2,7 @@
 
 Studio 可以把本地图片或一句话需求做成像素素材，在浏览器里选图、微修、预览动画并导出 ZIP 或精灵表。
 
-**只想先试用？** 安装 [Python 3.12](https://www.python.org/downloads/windows/) 后，双击 [studio/start-studio.bat](studio/start-studio.bat)。选择「新建订单 → 手动导入」，添加槽位后点「开炉」，再拖入 PNG。这个流程无需 `.env`、密钥或数据库。
+**只想先试用？** 安装 [Python 3.12](https://www.python.org/downloads/windows/) 后，双击 [studio/start-studio.bat](studio/start-studio.bat)。选择「新建创作 → 手动导入」，添加素材后点「确认生成」，再拖入 PNG。这个流程无需 `.env`、密钥或数据库。
 
 ## Windows 上配置 `.env`
 
@@ -24,7 +24,7 @@ pixel-theater/
 
 | 想用的功能 | 在 `.env` 里填写什么 |
 | --- | --- |
-| 智能拆单、火山方舟生图 | `VOLCENGINE_API_KEY`。到[方舟控制台](https://console.volcengine.com/ark/)创建 API Key，并确认已开通所需的文本或生图模型 |
+| 预览素材、火山方舟生图 | `VOLCENGINE_API_KEY`。到[方舟控制台](https://console.volcengine.com/ark/)创建 API Key，并确认已开通所需的文本或生图模型 |
 | Hugging Face 生图 | `HF_TOKEN_FOR_CODEX`。在 [Access Tokens](https://huggingface.co/settings/tokens) 创建有 Inference Providers 调用权限的令牌 |
 | Colab 生图 | `COLAB_WEBHOOK_URL` 填含 `/generate` 的地址，`COLAB_WEBHOOK_TOKEN` 填与 [Colab 脚本](studio/pack_gen/README.md#在-colab-启动-webhook) 一致的令牌 |
 | 资产入库与语义检索 | 另配 PostgreSQL、S3 和向量服务，见下方「可选资产库」 |
@@ -35,7 +35,13 @@ pixel-theater/
 VOLCENGINE_API_KEY=替换为你的方舟密钥
 ```
 
-「智能拆单」始终调用方舟文本模型。用 HF 或 Colab 生图时，也可以手动添加槽位或粘贴[订单 JSON](studio/pack_gen/examples/order.json)，跳过智能拆单。多状态角色需要参考图时，请选方舟或 Colab。
+「预览素材」始终调用方舟文本模型。用 HF 或 Colab 生图时，也可以手动添加素材，跳过预览素材。多状态角色需要参考图时，请选方舟或 Colab。
+
+画室默认仅监听本机 `127.0.0.1:8765`。无头导出解包目录可直接运行：
+
+```sh
+python -m studio.gacha_web.export <run_id> --out-dir <dir>
+```
 
 首次在线试用可输入「一枚蓝色药瓶图标」，点「智能拆单」后确认只有 1 个槽位，再选「在线生成」，把候选数和生图上限都设为 1。**拆单、生图和向量检索可能分别计费**。
 
@@ -47,7 +53,7 @@ VOLCENGINE_API_KEY=替换为你的方舟密钥
 - 报 401 时检查密钥，报 403 时检查对应模型或通道的权限。需要改模型时，取消模板中对应模型行的注释，填写账号可用的模型或接入点 ID。
 - 双击脚本和 `python -m studio.launch` 会读取根目录 `.env`。直接运行 `studio.gacha_web`、`studio.pack_gen` 或 `studio.asset_lib` 命令时，需另行提供进程环境变量。
 
-## 可选资产库
+## 可选资产库（休眠模块）
 
 普通选卡、微修和导出可跳过本节。准备好支持 pgvector 的 PostgreSQL 和私有 S3 桶后，在模板的资产库部分填写数据库与存储参数，再选一组向量服务。建库前确认 `EMBEDDING_DIMENSIONS` 与模型输出维度一致。
 

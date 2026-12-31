@@ -86,8 +86,24 @@ def _raw_bytes(directory, parent):
     return content
 
 
+def _master_override(directory, spec, meta, layout, slot_id, idle_index):
+    master = layout["masters"].get(slot_id)
+    if not master or slot_id == master:
+        return None
+    chosen = candidate(spec, meta, master, idle_index)
+    if (chosen.get("qa") or {}).get("passed") is not True:
+        raise PackError(f"主槽 {master} 的第 {idle_index} 张候选未通过质检")
+    raw = chosen.get("raw_path")
+    path = safe_file(directory, raw, "raw")
+    if path.suffix.lower() not in (".png", ".jpg", ".jpeg"):
+        raise PackError("主参考图必须是 PNG 或 JPEG")
+    if "source_sha256" in chosen and sha256(path.read_bytes()) != chosen["source_sha256"]:
+        raise PackError("主参考图校验失败，已停止派生")
+    return path
+
+
 def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_id=None, target_size=None,
-                     client=None, prompt=None, idle_index=None):
+                     client=None, prompt=None, idle_index=None, provider=None):
     """One serialization point for all append operations; originals stay immutable."""
     with _locks.setdefault(directory, Lock()):
         spec, meta = load_run(directory)
@@ -101,21 +117,25 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
         start = monotonic()
         size = None
         if source == "generated":
-            if meta.get("provider") not in PROVIDERS:
+            chosen_provider = provider or meta.get("provider")
+            if chosen_provider not in PROVIDERS:
                 raise PackError("该批次缺少生图通道配置")
             text = (slot["prompt"] if prompt is None else prompt).strip()
             if not text:
                 raise PackError("提示词不能为空")
-            entry["provider"] = meta["provider"]
-            provider = PROVIDERS[meta["provider"]](client)
+            entry["provider"] = chosen_provider
+            channel = PROVIDERS[chosen_provider](client)
             layout = spec["layout"]
             ref = None
             if spec.get("order_version") == 2 and spec.get("reference_mode") != "selection":
-                ref = master_path(directory, meta, layout, slot_id)
-            elif slot_id == layout["reaction"] and provider.supports_reference:
+                if idle_index is not None:
+                    ref = _master_override(directory, spec, meta, layout, slot_id, idle_index)
+                else:
+                    ref = master_path(directory, meta, layout, slot_id)
+            elif slot_id == layout["reaction"] and channel.supports_reference:
                 ref = _idle_reference(directory, spec, meta, idle_index)
             seed = (meta.get("base_seed", 42) + len(meta["candidates"])) % 2**31
-            png = generate(provider, directory, entry, slot, text, seed, ref)
+            png = generate(channel, directory, entry, slot, text, seed, ref, spec=spec)
         elif source == "resized":
             parent = candidate(spec, meta, slot_id, index)
             slot = dict(slot, logical_size=validate_size(target_size))
@@ -161,6 +181,6 @@ def append_candidate(directory, slot_id, source, *, png=None, index=None, asset_
 
 
 def reroll(directory: Path, slot_id: str, prompt: str | None, idle_index: int | None,
-           client: httpx.Client) -> dict:
+           client: httpx.Client, provider: str | None = None) -> dict:
     return append_candidate(directory, slot_id, "generated", client=client,
-                            prompt=prompt, idle_index=idle_index)
+                            prompt=prompt, idle_index=idle_index, provider=provider)

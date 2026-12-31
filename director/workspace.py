@@ -25,6 +25,14 @@ def encode(value):
     return json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False) + "\n"
 
 
+def _quote_arg(text: str) -> str:
+    if os.name == "nt":
+        if text and not any(ch in text for ch in ' \t"&()^|<>%;'):
+            return text
+        return '"' + text.replace('"', '\\"') + '"'
+    return shlex.quote(text)
+
+
 class Workspace:
     def __init__(self, root, provider=None):
         self.provider = provider
@@ -58,7 +66,8 @@ class Workspace:
     def save(self, phase, **fields):
         self.state.update(fields, phase=phase, provider=self.provider)
         command = NEXT[phase]
-        self.state["next"] = (f"python3 -m director {command} --provider {self.provider} --work-dir {shlex.quote(str(self.root))}"
+        exe = "python" if os.name == "nt" else "python3"
+        self.state["next"] = (f"{exe} -m director {command} --provider {self.provider} --work-dir {_quote_arg(str(self.root))}"
                               if command else None)
         self.put("state.json", self.state)
 

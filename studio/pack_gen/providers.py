@@ -18,6 +18,8 @@ class ImageRequest:
     logical_size: tuple[int, int]
     seed: int
     reference: Path | None = None
+    negative_prompt: str | None = None
+    bg_color: str | None = None
 
     def render_size(self, long_edge=1024):
         w, h = self.logical_size
@@ -52,6 +54,7 @@ def checked_result(content, model, seed, token):
 
 class ImageProvider(ABC):
     supports_reference = False
+    compact_prompt = False
 
     def __init__(self, client):
         self.client = client
@@ -119,11 +122,14 @@ class Volcengine(ImageProvider):
 
 class Colab(ImageProvider):
     supports_reference = True
+    compact_prompt = True
 
     def __init__(self, client):
         super().__init__(client)
         self.url = required("COLAB_WEBHOOK_URL")
-        self.token = os.getenv("COLAB_WEBHOOK_TOKEN")
+        self.token = os.getenv("COLAB_WEBHOOK_TOKEN", "").strip()
+        if not self.token:
+            raise PackError("缺少环境变量 COLAB_WEBHOOK_TOKEN，请填写与 Colab 单元格一致的随机 API 令牌")
         try:
             url = httpx.URL(self.url)
         except httpx.InvalidURL:
@@ -135,6 +141,10 @@ class Colab(ImageProvider):
     def generate(self, request):
         width, height = request.render_size()
         body = {"prompt": request.prompt, "width": width, "height": height, "seed": request.seed}
+        if request.negative_prompt:
+            body["negative_prompt"] = request.negative_prompt
+        if request.bg_color:
+            body["bg_color"] = request.bg_color
         if request.reference:
             body["reference_b64"] = base64.b64encode(request.reference.read_bytes()).decode("ascii")
         response = post(self.client, "colab", self.url, self.token, body)

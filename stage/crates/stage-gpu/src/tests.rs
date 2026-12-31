@@ -32,7 +32,7 @@ fn flat_fill_and_exact_nearest_neighbor() {
     let p = plan(vec![Layer::Rect([0, 0, 93, 43], white)]);
     let pcm = Cpu::default().render(&p, 3, &mut read).unwrap();
     assert_eq!(pcm.len(), 93 * 43 * 9 * 4);
-    assert!(pcm.chunks_exact(4).all(|c| c == white));
+    assert!(pcm.as_chunks::<4>().0.iter().all(|c| c == &white));
 }
 
 #[test]

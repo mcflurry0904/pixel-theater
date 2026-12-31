@@ -122,6 +122,7 @@
     <textarea id="roll-note" maxlength="1000" placeholder="比如，换成红色帽子，动作更夸张一点…" autofocus></textarea>
     <details id="roll-advanced">
       <summary>查看/编辑底层提示词</summary>
+      <label>绘图服务<select id="roll-provider"><option value="">沿用当前</option><option value="volc">火山方舟</option><option value="hf">Hugging Face</option><option value="colab">Colab</option></select></label>
       <button type="button" class="text-btn" id="restore"><i data-icon="reset"></i>恢复原词</button>
       <textarea id="prompt" aria-label="底层提示词" maxlength="8192" spellcheck="false"></textarea>
     </details>

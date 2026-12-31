@@ -132,3 +132,36 @@ class AssetTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "重复"):
             collision = item | dict(id="flash_002", frames=1)
             assets.requests_markdown([item, collision], "试演", self.inventory)
+
+    def test_builtin_apu_copied_into_workspace_and_portable(self):
+        import shutil
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as outer:
+            work = Path(outer) / "ws"
+            work.mkdir()
+            mounted = assets.mounts(work, [VISUAL], [])
+            apu_mount = next(m for m in mounted if m["pack_id"] == "builtin_apu")
+            self.assertEqual(apu_mount["manifest"], "packs/builtin_apu/manifest.json")
+            self.assertTrue((work / apu_mount["manifest"]).is_file())
+            self.assertNotIn("..", apu_mount["manifest"])
+
+            moved = Path(outer) / "ws_moved"
+            shutil.copytree(work, moved)
+            inv = assets.inventory(moved, mounted)
+            self.assertIn("builtin_apu", inv)
+
+            tampered = moved / "packs/builtin_apu/manifest.json"
+            data = json.loads(tampered.read_text(encoding="utf-8"))
+            data["assets"]["ping"]["sfxr"]["frequency_hz"] = 440
+            tampered.write_text(json.dumps(data), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "builtin_apu"):
+                assets.inventory(moved, mounted)
+
+            with patch("director.assets.os.path.relpath", side_effect=ValueError("different drives")):
+                cross = assets.mounts(work, [VISUAL], [])
+            self.assertEqual(len(cross), 2)
+            self.assertEqual(
+                next(m for m in cross if m["pack_id"] == "builtin_apu")["manifest"],
+                "packs/builtin_apu/manifest.json",
+            )

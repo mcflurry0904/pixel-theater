@@ -16,7 +16,7 @@ from pydantic import BaseModel, Field, StrictBool, StrictInt
 from studio.pack_gen.media import MAX_IMAGE_BYTES
 from studio.pack_gen.pipeline import STUDIO
 from studio.pack_gen.planner import plan_order
-from studio.pixel_core.core import PALETTES
+from studio.pixel_core.palettes import PALETTES
 from studio.style_pack import GRID_PRESETS, KINDS, colors_for
 from studio.pack_gen.service import PackError
 
@@ -72,6 +72,7 @@ class Pull(BaseModel):
 class Roll(BaseModel):
     prompt: str | None = Field(default=None, max_length=8192)
     idle_index: StrictInt | None = Field(default=None, ge=1)
+    provider: Literal["volc", "hf", "colab"] | None = None
 
 
 class Point(BaseModel):
@@ -236,7 +237,7 @@ def create_app(runs=STUDIO / "runs", transport=None):
             raise PackError("当前工作台的生图上限为 0")
         folder = directory(run_id)
         with httpx.Client(transport=transport, timeout=httpx.Timeout(180, connect=15)) as client:
-            return reroll(folder, slot_id, body.prompt, body.idle_index, client)
+            return reroll(folder, slot_id, body.prompt, body.idle_index, client, provider=body.provider)
 
     @app.post("/api/runs/{run_id}/slots/{slot_id}/import")
     def upload(run_id: str, slot_id: str, body: Upload):

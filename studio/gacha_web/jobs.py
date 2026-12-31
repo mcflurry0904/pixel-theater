@@ -20,11 +20,18 @@ else:
     asset_lib = None
 
 
+def _int_env(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return int(raw)
+
+
 class Jobs:
     def __init__(self, root, transport):
         self.root, self.transport = root, transport
-        self.max_images = int(os.getenv("STUDIO_MAX_IMAGES", "40"))
-        self.max_lookups = int(os.getenv("STUDIO_MAX_LOOKUPS", "128"))
+        self.max_images = _int_env("STUDIO_MAX_IMAGES", 40)
+        self.max_lookups = _int_env("STUDIO_MAX_LOOKUPS", 128)
         self.pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="studio")
         self.lock = Lock()
         self.jobs = {}

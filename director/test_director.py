@@ -324,8 +324,23 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual(self.flow.state["phase"], "DRAFT_REVIEW")
         self.assertFalse(self.flow.state["validation"]["ok"])
         self.assertEqual(self.ws.load("draft.json"), self.ws.load("rounds/draft_r1.json"))
+        self.assertEqual(self.ws.text("fix-tickets.md"), self.ws.text("rounds/tickets_r1.md"))
         self.flow.decide(grill.Decision(approve=True, reject=(1,)), True)
         self.assertTrue(self.flow.state["validation"]["ok"])
+
+    def test_cast_override_preserves_shared_actor_states(self):
+        self.flow.init(SOURCE, [VISUAL])
+        self.flow.run()
+        self.flow.decide(grill.Decision(approve=True))
+        self.flow.cast()
+        cast = self.ws.load("casting.json")
+        cast["mapping"]["副角"] = cast["mapping"]["主角"]
+        cast["states"]["主角眨眼"] = dict(asset="art:hare", state="blink")
+        cast["states"]["副角眨眼"] = dict(asset="art:hare", state="blink")
+        self.ws.snapshot("casting.json", self.flow.state["cast"], cast)
+        with self.assertRaisesRegex(ValueError, "副角眨眼 → art:rook / blink"):
+            self.flow.cast(overrides={"副角": "art:rook"})
+        self.assertEqual(self.ws.load("casting.json")["states"]["主角眨眼"]["asset"], "art:hare")
 
     def test_cli_pauses_files_and_interactive_votes(self):
         def cli(*args, stdin=""):
@@ -478,6 +493,14 @@ class BoundaryTests(unittest.TestCase):
             self.assertEqual(grill.blind(example), example)
         for example in ("art:hare", "builtin_apu:ping", "position=[12,34]", "logical_canvas"):
             with self.assertRaises(ValueError):
+                grill.blind(example)
+        for example in ("http://localhost:8080", "Redis:6379", "HTTP:502", "1024x768",
+                        "(0, 0)", "y=2x", "Alice:hello world"):
+            with self.subTest(source_allow=example):
+                self.assertEqual(grill.blind(example, source=True), example)
+        for example in ("manifest.json", "builtin_apu:ping", '"pack_id": "art"',
+                        "logical_canvas", "grid_preset", "voice_blip"):
+            with self.subTest(source_block=example), self.assertRaises(ValueError):
                 grill.blind(example, source=True)
 
     def test_normalize_script_headings(self):
